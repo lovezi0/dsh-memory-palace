@@ -2,7 +2,7 @@
 
 把 WorkBuddy 的文件式记忆系统移植进 [DeepSeek Harness](https://www.deepseek.com/harness/) —— 为 Harness 提供**跨会话持久化、人类可直接编辑的 Markdown 记忆**。
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com) [![npm](https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&labelColor=000000&color=ff4b01)](https://www.npmjs.com/package/dsh-memory-palace) [![DeepSeek Harness:0.2.2-rc.1](https://img.shields.io/badge/DeepSeek%20Harness-0.2.2--rc.1-success.svg?labelColor=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness) [![Desktop: supported](https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE)](#安装)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com) [![npm](https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&labelColor=000000&color=ff4b01)](https://www.npmjs.com/package/dsh-memory-palace) [![DeepSeek Harness:0.2.3-alpha.4](https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.4-success.svg?labelColor=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness) [![Desktop: supported](https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE)](#安装)
 
 ## 特性
 
@@ -76,7 +76,7 @@
 
 ```bash
 dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.6
+# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.7-alpha.1
 ```
 
 方式二：clone 后本地安装（开发 / 修改源码场景）
@@ -119,6 +119,10 @@ dsh plugin --profile web remove dsh-memory-palace
 
 ## 版本历史
 
+- **1.8.7**
+    - **1.8.7-alpha.1**
+        - 🐛 适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
+        - 📦 schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
 - **1.8.6**
     - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) pr [#9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
     - 🐛消除跨会话写错项目目录的潜在路径风险

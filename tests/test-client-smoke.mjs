@@ -288,4 +288,71 @@ for (const match of brandFills) {
 }
 console.log("brand-fill label tokens =", brandFills.map((m) => m[1].trim()).join(" | "));
 
+// ---- 模型目录双路解析：remote.models.catalog() 优先，remote.session.modelCatalog() 回退 ----
+// 两路响应都按 { ok, value } 包裹；value.groups[].models[].id/name 同形，故消费逻辑共用。
+const fetchModelOptions = exports_.__fetchModelOptions;
+if (typeof fetchModelOptions !== "function") {
+  throw new Error("FAIL: __fetchModelOptions not exposed (模型目录解析不可测)");
+}
+const CATALOG_OK = {
+  ok: true,
+  value: {
+    groups: [
+      { id: "prov-a", name: "ProvA", models: [{ id: "prov-a/m1", name: "M1" }] },
+      { id: "prov-b", models: [{ id: "prov-b/m2", name: "M2" }] },
+    ],
+  },
+};
+const expectTwo = (opts, tag) => {
+  if (opts.length !== 2 || opts[0].value !== "prov-a/m1" || opts[1].value !== "prov-b/m2") {
+    throw new Error(`FAIL: ${tag} -> ` + JSON.stringify(opts));
+  }
+};
+
+// 新宿主：remote.models 服务在位，优先走它。
+const newHostCtx = {
+  get: (name) => (name === "remote.models" ? { catalog: async () => CATALOG_OK } : undefined),
+  remote: {
+    // 旧方法故意返回失败：若实现误走回退，会得到空列表而被断言捕获。
+    session: { modelCatalog: async () => ({ ok: false }) },
+  },
+};
+expectTwo(await fetchModelOptions(newHostCtx), "remote.models.catalog 优先");
+
+// 旧宿主：无 remote.models，回退 remote.session.modelCatalog。
+const oldHostCtx = {
+  get: () => undefined,
+  remote: { session: { modelCatalog: async () => CATALOG_OK } },
+};
+expectTwo(await fetchModelOptions(oldHostCtx), "旧宿主回退 modelCatalog");
+
+// 两路皆缺席 / 失败 / 抛错：一律降级为空列表（下拉只剩「复用当前会话模型」）。
+if ((await fetchModelOptions({ get: () => undefined, remote: {} })).length !== 0) {
+  throw new Error("FAIL: 无模型目录服务时应降级为空列表");
+}
+if ((await fetchModelOptions({ get: () => undefined, remote: { session: { modelCatalog: async () => { throw new Error("boom"); } } } })).length !== 0) {
+  throw new Error("FAIL: 模型目录异常时应吞掉并降级为空列表");
+}
+// label 回退口径：组名缺失时用组 id；模型名在位时用 name。
+const labelFallback = await fetchModelOptions({
+  get: () => undefined,
+  remote: { session: { modelCatalog: async () => CATALOG_OK } },
+});
+if (labelFallback[1].label !== "prov-b / M2") {
+  throw new Error("FAIL: label 回退口径错误 -> " + labelFallback[1].label);
+}
+// 组名与模型名全缺失时，两侧都退回 id。
+const idOnly = await fetchModelOptions({
+  get: () => undefined,
+  remote: {
+    session: {
+      modelCatalog: async () => ({ ok: true, value: { groups: [{ id: "p", models: [{ id: "p/x" }] }] } }),
+    },
+  },
+});
+if (idOnly[0].label !== "p / p/x") {
+  throw new Error("FAIL: label 全缺失时未回退到 id -> " + idOnly[0].label);
+}
+console.log("model catalog dual-path = OK (models.catalog 优先 / session.modelCatalog 回退 / 双缺席降级)");
+
 console.log("SMOKE OK");

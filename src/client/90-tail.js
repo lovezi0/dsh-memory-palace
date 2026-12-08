@@ -19,7 +19,7 @@
           }),
           t("nav"),
         ]);
-      // 枚举已配置模型改走 ctx.remote.session.modelCatalog()（ApiProxy 已删），
+      // 枚举已配置模型：优先 remote.models.catalog()，旧宿主回退 remote.session.modelCatalog()，
       // 枚举失败则降级为空列表。
       ctx.slots.inject("settings.section", () => ctx.slots.register({
         name: "settings.section",
@@ -34,8 +34,11 @@
     }
 
     exports.apply = apply;
-    // connection → remote + remote.session（模型枚举走 ctx.remote.session.modelCatalog）。
+    // remote 提供默认模型；remote.session 走旧版模型目录回退。remote.models 是可选服务，
+    // 不列入 inject（旧宿主无此服务会永久 pending），由 fetchModelOptions 经 ctx.get 探测。
     exports.inject = ["slots", "locale", "remote", "remote.session"];
+    // 模型目录解析以内部符号暴露，供测试直接验证「新服务优先、旧服务回退」两路。
+    exports.__fetchModelOptions = fetchModelOptions;
     return module.exports;
   }
 });
