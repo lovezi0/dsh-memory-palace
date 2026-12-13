@@ -473,15 +473,13 @@
             }), "userCommands", cmdDirty)
         ]),
         card("smartSummary", t("smartSummary"), t("smartSummaryDesc"), [
-          // ---- 本卡片内三处删除已落地——① 记忆写入总开关：写入恒定进行，停写只剩
-          // profile config 的 enabled=false 与静默预设（silentPresets，见「核心」卡片）；
-          // ② 记忆模式下拉与模式条件块（随原 plugin / smart 两模式删除）；
-          // ③ 错误自动记录、日志保留天数两项配置。
-          // 记忆子代理参数提为常显（先前包在 hybrid 条件块里）。
-          // 注意：本注释刻意不写已删配置的 key 字面量——client-smoke 有源码级负向断言守着。
+          toggle(t("dailyLogEnabledLabel"), t("dailyLogEnabledHint"), "dailyLogEnabled"),
           h("div", null, [
             row(t("reorgCooldownLabel"), t("reorgCooldownHint"), h("input", num("reorgCooldownDays")), "reorgCooldownDays"),
-            row(t("subagentLogBudgetLabel"), t("subagentLogBudgetHint"), h("input", num("subagentLogBudget")), "subagentLogBudget")
+            row(t("subagentLogBudgetLabel"), t("subagentLogBudgetHint"), h("input", num("subagentLogBudget")), "subagentLogBudget"),
+            row(t("subagentToolResultBudgetLabel"), t("subagentToolResultBudgetHint"), h("input", num("subagentToolResultBudgetChars")), "subagentToolResultBudgetChars"),
+            row(t("subagentTurnToolBudgetLabel"), t("subagentTurnToolBudgetHint"), h("input", num("subagentTurnToolBudgetChars")), "subagentTurnToolBudgetChars"),
+            row(t("subagentTurnInputBudgetLabel"), t("subagentTurnInputBudgetHint"), h("input", num("subagentTurnInputBudgetChars")), "subagentTurnInputBudgetChars")
           ]),
           // ---- 蒸馏/模型参数常显 ----
           // 本组只剩 summaryModel（记忆子代理模型）——「蒸馏会话」「蒸馏项目记忆」及其

@@ -36,10 +36,8 @@ $DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md
 
 > **v1.8.0 破坏性变更**：`memoryMode`（插件 / 智能 / 混合三模式）、`autoCaptureErrors`、`summarize`（记忆写入总开关）与 `dailyLogRetentionDays` 均已删除。
 >
-> **写入恒定进行 —— 插件装上并启用即视为记忆写入启用**，没有独立的写入开关。停写只剩两条路：
-> ① `enabled: false`（profile config 级停用，需在 `cordis.patch.yml` 里设，设置页不暴露）；
-> ② 命中 `silentPresets`（会话预设级静默，见「核心」卡片）。
-> 关闭记忆工具（`memory_write` 等）由 `silentPresets` 的工具掩码与 `enabled` 兜底负责，不再由总开关控制。
+> **长期记忆与每日日志独立控制**：`enabled: false` 停用整个插件；命中 `silentPresets` 时指定会话整体静默；`dailyLogEnabled: false` 只停止每日日志蒸馏与写入。旧的 `summarize` 不再生效。
+> 关闭每日日志不影响 `memory_write` 等长期记忆工具、记忆读取、已有日志投影与记忆重整。重新开启后只处理新事件，不补蒸关闭期内容。
 >
 > 旧 profile 里若仍写着这些键，作为未知键原样透传、静默失效。
 >
@@ -50,9 +48,15 @@ $DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md
 
 | 配置项 | 设置 key | 默认值 | 说明 |
 |---|---|---|---|
+| 每日工作日志 | `dailyLogEnabled` | `true` | 「记忆写入」卡片复选框。关闭后不调用记忆子代理、不写日志；长期记忆维护与已有记忆读取不受影响；重开不补蒸关闭期内容 |
 | 模型 | `summaryModel` | `""`（空=复用当前会话模型） | 记忆子代理使用的模型。留空自动复用当前会话 provider/model；也可填已配置的模型固定廉价小模型省 token |
 | 重整冷却(天) | `reorgCooldownDays` | `7` | 项目级 MEMORY.md 全量重整的冷却天数（距上次重整）；与「超出注入预算」双条件**同时满足**才允许重整——会话命令 `/memory_reorganize` 与 `memory_reorganize` 工具共用此门禁；时间戳以 HTML 注释落在 MEMORY.md 文件尾 |
 | 子代理日志回喂预算(字符) | `subagentLogBudget` | `20000` | 记忆子代理回喂今日工作日志的字符上限；超出时仅回喂章节目录，子代理用 `log_read_section` 按需读取章节 |
+| 单工具结果预算(字符) | `subagentToolResultBudgetChars` | `4000` | 单个工具结果或单条文本回喂上限；按文件、搜索、命令、查询语义压缩，错误优先保留 |
+| 单段工具结果总预算(字符) | `subagentTurnToolBudgetChars` | `30000` | 单段全部工具结果合计上限；超出以带工具名、调用关联与状态的摘要代替 |
+| 单段对话输入预算(字符) | `subagentTurnInputBudgetChars` | `60000` | 单段对话输入上限，不含 system、工具 schema 与日志回喂；按真实用户请求及完整事件边界分段，成功一段推进一段 |
+
+> 上述数值为零或负数时回退默认值，不表示无限制。压缩只影响子代理可见副本，不修改原始会话或日志。
 
 ## 存储路径与预算（设置页「记忆 → 存储路径与预算」卡片）
 

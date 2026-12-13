@@ -217,8 +217,11 @@ console.log("[1c] REMOVED CONFIG FIELDS");
   assert(!("autoCaptureErrors" in resolved), "[1c] autoCaptureErrors 字段已移除（plugin 模式专属）");
   assert(!("dailyLogRetentionDays" in resolved), "[1c] dailyLogRetentionDays 字段已移除（日志永不过期）");
   assert(!("summarize" in resolved), "[1c] summarize 字段已移除（写入恒定＝插件已装且启用）");
-  // 保留字段仍在，且不再有独立的写入闸门
   assert("summaryModel" in resolved && "userBudgetChars" in resolved, "[1c] 其余配置字段未受影响");
+  assert(resolved.dailyLogEnabled.get() === true, "[1c] 工作日志开关默认启用");
+  assert(resolved.subagentToolResultBudgetChars.get() === 4000, "[1c] 单工具结果预算默认 4000");
+  assert(resolved.subagentTurnToolBudgetChars.get() === 30000, "[1c] 单段工具结果预算默认 30000");
+  assert(resolved.subagentTurnInputBudgetChars.get() === 60000, "[1c] 单段对话输入预算默认 60000");
   // 老 profile 里保留的废弃键必须原样透传、不抛错——宿主装载期校验走 standard-schema 入口，
   // 收窄 union 会让存量 profile 装载失败（DSH-CONTRACT-TRACKING §1.9 实测禁区）。
   const [value] = Schema.resolve({ memoryMode: "plugin", autoCaptureErrors: true, summarize: false }, Config);

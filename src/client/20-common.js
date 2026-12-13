@@ -1,10 +1,11 @@
-    const FIELD_NUMERIC = new Set(["userBudgetChars", "workspaceBudgetChars", "summaryTimeoutMs", "reorgCooldownDays", "subagentLogBudget"]);
-    const FIELD_BOOL = new Set(["bridgeBuddyMemory", "distillDebugLog"]);
+    const FIELD_NUMERIC = new Set(["userBudgetChars", "workspaceBudgetChars", "summaryTimeoutMs", "reorgCooldownDays", "subagentLogBudget", "subagentToolResultBudgetChars", "subagentTurnToolBudgetChars", "subagentTurnInputBudgetChars"]);
+    const FIELD_BOOL = new Set(["bridgeBuddyMemory", "distillDebugLog", "dailyLogEnabled"]);
 
     function projectDraft(snap) {
       const v = snap && snap.value ? snap.value : {};
       return {
         bridgeBuddyMemory: v.bridgeBuddyMemory === false ? "false" : "true",
+        dailyLogEnabled: v.dailyLogEnabled === false ? "false" : "true",
         buddyWorkspaceMemoryDirs: Array.isArray(v.buddyWorkspaceMemoryDirs) ? v.buddyWorkspaceMemoryDirs.join(", ") : ".workbuddy/memory, .codebuddy/memory",
         // 静默预设名单（数组 ↔ 逗号串，与 buddyWorkspaceMemoryDirs 同款约定）
         silentPresets: Array.isArray(v.silentPresets) ? v.silentPresets.join(", ") : "minimal",
@@ -16,7 +17,10 @@
         summaryTimeoutMs: v.summaryTimeoutMs != null ? String(Math.round((Number(v.summaryTimeoutMs) || 0) / 1000)) : "60",
         summaryModel: v.summaryModel || "",
         reorgCooldownDays: v.reorgCooldownDays != null ? String(v.reorgCooldownDays) : "7",
-        subagentLogBudget: v.subagentLogBudget != null ? String(v.subagentLogBudget) : "20000"
+        subagentLogBudget: v.subagentLogBudget != null ? String(v.subagentLogBudget) : "20000",
+        subagentToolResultBudgetChars: v.subagentToolResultBudgetChars != null ? String(v.subagentToolResultBudgetChars) : "4000",
+        subagentTurnToolBudgetChars: v.subagentTurnToolBudgetChars != null ? String(v.subagentTurnToolBudgetChars) : "30000",
+        subagentTurnInputBudgetChars: v.subagentTurnInputBudgetChars != null ? String(v.subagentTurnInputBudgetChars) : "60000"
         // customInstructions 已移出配置：真源是 profile 目录下的
         // .memory-palace/user-commands.md，走 apiGetUserCommands / apiUpdateUserCommands。
       };

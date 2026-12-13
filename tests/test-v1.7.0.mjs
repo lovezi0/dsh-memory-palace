@@ -191,23 +191,23 @@ console.log("\n[特性3] projectTurnMessages source 过滤");
   ];
 
   check("排除 agent-instructions / plugin / skill-catalog，只留真实用户消息", () => {
-    const texts = projectTurnMessages(mkSession(events), 0).map((m) => m.content[0].text);
+    const texts = projectTurnMessages(mkSession(events), 0).map((m) => m.message.content[0].text);
     assert.deepEqual(texts, ["用户的真实提问", "回答", "工具输出"]);
   });
   check("assistant/message 与 tool/result 原样保留", () => {
     const hist = projectTurnMessages(mkSession(events), 0);
     assert.equal(hist.length, 3);
-    assert.equal(hist[1].role, "assistant");
-    assert.equal(hist[2].source.kind, "tool");
+    assert.equal(hist[1].message.role, "assistant");
+    assert.equal(hist[2].message.source.kind, "tool");
   });
   check("fromSeq 断点仍生效", () => {
-    const texts = projectTurnMessages(mkSession(events), 4).map((m) => m.content[0].text);
+    const texts = projectTurnMessages(mkSession(events), 4).map((m) => m.message.content[0].text);
     assert.deepEqual(texts, ["用户的真实提问", "回答", "工具输出"]);
   });
   check("无 source 的 user/message 保留（fail-open：宁可多留，不误丢真实对话）", () => {
     const hist = projectTurnMessages(mkSession([mkEvent("user/message", undefined, "无 source", 7)]), 0);
     assert.equal(hist.length, 1);
-    assert.equal(hist[0].content[0].text, "无 source");
+    assert.equal(hist[0].message.content[0].text, "无 source");
   });
   check("source 存在但非 user → 排除（黑名单口径）", () => {
     const hist = projectTurnMessages(

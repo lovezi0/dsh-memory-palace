@@ -10,7 +10,7 @@
 // 4. 不引入 dsh-storage：.md 必须保留，dsh-storage-json 落 JSON 与之冲突。
 // 5. 依赖解析：本包作为标准 npm 包经 `dsh plugin --profile web add .` 装入 profile 后，
 //    @deepseek-ai/* 由 profile 的 node_modules 提供（声明为 peerDependencies），运行时裸 import 即可。
-// 6. 记忆写入：由记忆子代理每轮自动维护今日日志（章节化、标删去重），
+// 6. 记忆写入：日志开关启用时由子代理按实质变化维护今日日志（含章节收束），
 //    长期记忆 MEMORY.md 由 agent 主动写入（章节化写入 / 整章节替换 / 门禁内全量重整）。
 //    破坏性变更：`plugin`（记忆公民指令 + 轮次轻量兜底 + 错误捕获）与 `smart`
 //    （LLM 自动会话摘要）两模式连同 `memoryMode` 配置一并移除——它们的能力已被混合模式覆盖
@@ -40,6 +40,7 @@ import { registerApi } from "./api.mjs";
 import { registerHybrid, HYBRID_PROACTIVE } from "./hybrid/index.mjs";
 import { checkReorgGate } from "./hybrid/tools.mjs";
 import { registerProjection } from "./projection.mjs";
+import { createSubagentScheduler, eventEndSeq } from "./common/subagent-input.mjs";
 // 会话命令把内置提示作为一条用户消息 steer 给模型（宿主命令注册表自身不提交消息，须 handler 亲自提交）。
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 
@@ -56,7 +57,8 @@ const MEMORY_PALACE_SETTINGS_NAMESPACE = "memory-palace";
 //   source() 每次解包读 config 即得最新值，不再需要旧版 setSource 覆盖层切换。
 // - settings.yaml 已被宿主移除（导入 profile patch 一次）→ distillLogLevel 说明改口。
 export const Config = Schema.object({
-  enabled: Schema.boolean().default(true).description("启用 memory-palace：记忆注入、记忆工具与每日日志写入的总开关（v1.8.0 起为**唯一**写入开关——不再有独立的「记忆写入总开关」，插件装好并启用即视为写入启用）。").volatile(),
+  enabled: Schema.boolean().default(true).description("启用 memory-palace：记忆注入、记忆工具与每日日志写入的总开关。工作日志另可用 dailyLogEnabled 独立停用。").volatile(),
+  dailyLogEnabled: Schema.boolean().default(true).description("每日工作日志：开启时每轮判定并维护工作日志；关闭后不调用记忆子代理、不写日志，长期记忆维护与已有记忆读取不受影响。重新开启后不补蒸关闭期内容。").volatile(),
   // ---- 预设级静默（官方 minimal「裸测环境」口径）----
   // 宿主把「模式」实现为 agent 平面的 preset：minimal 预设用 persona complete:true 独占 system prompt。
   // 但本插件注册在 host 平面（profile bundle 的 insert），各通道对**每个 agent** 都生效，preset 并不会
@@ -80,8 +82,7 @@ export const Config = Schema.object({
   buddyWorkspaceMemoryDirs: Schema.array(Schema.string()).default([".workbuddy/memory", ".codebuddy/memory"]).description("要桥接的 buddy 项目记忆目录列表（按优先级，全部已存在目录会同步写入）。").volatile(),
   // ---- memoryMode / autoCaptureErrors / summarize / dailyLogRetentionDays 已移除 ----
   // 旧 profile 若仍写着这些键，作为未知键原样透传、静默失效；用户下次在设置页保存时自动从 profile patch 消失。
-  // 「记忆写入总开关」也一并删除：写入是否发生改由 `enabled`（profile config 级停用）与
-  // `silentPresets`（会话预设级静默）决定，不再有独立的写入闸门。
+  // 长期记忆由主代理维护；每日日志蒸馏由 enabled、dailyLogEnabled 与 silentPresets 控制。
   summaryModel: Schema.string().default("").description("记忆子代理当前使用的模型。留空=复用当前会话 provider/model；也可填 provider/model（如 deepseek/deepseek-chat）固定廉价模型省 token。").volatile(),
   summaryTimeoutMs: Schema.number().default(60000).description("记忆子代理 LLM 调用的超时（毫秒），超时视为失败并降级；默认 60000（60s）。").volatile(),
   distillDebugLog: Schema.boolean().default(false).description("调试开关：开启后把本插件**全部诊断日志落盘**（v1.8.0-alpha.4 起不再输出 stderr）。落点 = `<profile 目录>/.memory-palace/logs/<会话 id>/`（如 `$DSH_HOME/profiles/web/.memory-palace/logs/<sid>/`），按级别分文件：`info.log` 收失败/跳过留痕与子代理终态台账，`debug.log` 收详单（`distillLogLevel=debug` 时另含 LLM 原始响应）。关闭（默认）时零输出。单文件上限 1 MB、不自动清理。仅排障用").volatile(),
@@ -93,6 +94,9 @@ export const Config = Schema.object({
   // ---- 记忆子代理配置 ----
   reorgCooldownDays: Schema.number().default(7).description("项目级 MEMORY.md 全量重整的冷却天数（距上次重整）。与「超出注入预算」（`workspaceBudgetChars`，即项目级 MEMORY.md 大于该值）双条件同时满足才允许 memory_reorganize；时间戳以 HTML 注释落在 MEMORY.md 文件尾。").volatile(),
   subagentLogBudget: Schema.number().default(20000).description("记忆子代理回喂今日工作日志的字符上限。超出时仅回喂章节目录，子代理用 log_read_section 按需读取章节。").volatile(),
+  subagentToolResultBudgetChars: Schema.number().default(4000).description("单个工具结果回喂记忆子代理的字符上限；超出按工具语义压缩，错误优先保留。").volatile(),
+  subagentTurnToolBudgetChars: Schema.number().default(30000).description("单段全部工具结果回喂记忆子代理的合计字符上限；超出省略普通成功结果，保留工具名、关联与状态。").volatile(),
+  subagentTurnInputBudgetChars: Schema.number().default(60000).description("单段对话输入的字符上限（不含 system、工具 schema 与日志回喂）；超出按完整事件边界分段，逐段成功后推进断点。").volatile(),
   // ---- 原自定义指令配置项（customInstructions）已移除 ----
   // 破坏性变更：自定义指令改由 <profile>/.memory-palace/user-commands.md 承载，
   // 配置里不再有该字段，也不再读取存量值（老 profile 的旧键作为未知键透传、静默失效）。
@@ -192,9 +196,8 @@ export function apply(ctx, config) {
     // 覆盖的 → 多会话并发时必然互相污染：A 会话的内容被结算进 B 项目目录。按 sessionId 分桶后互不干扰。
     // 被取代并删除的全局单值字段（勿再引回）：`turnBuffer` / `sawErrorTurn` / `settleTimer`
     // 对应前三个 Map；`lastSummarizedSeq` / `breakpointSessionId` 对应 seqBySession。
-    // 注：seqBySession 是记忆子代理的**增量断点**（session 事件 seq），不是已删的 smart 模式残留
-    // ——`hybrid/subagent.mjs` 在调用方未注入 getSeq/setSeq 时仍会回落到全局 state.lastSummarizedSeq
-    // （单测 tests/test-hybrid.mjs 就走该回退路径）。
+    // 注：seqBySession 是记忆子代理的增量断点，由 subagentScheduler 固定区间并逐段提交；
+    // 子代理仅在单段成功（含 noop）后推进到该段末尾。
     buffersBySession: new Map(), // sessionId -> { turnBuffer, sawErrorTurn, session }
     settleTimers: new Map(),     // sessionId -> debounce timer
     seqBySession: new Map(),     // sessionId -> 记忆子代理增量断点
@@ -219,6 +222,26 @@ export function apply(ctx, config) {
     reorgBySession: new Map(),
     reorgSkipFirstStep: new Map(),
   };
+  const subagentScheduler = createSubagentScheduler({
+    commitSeq: (session, seq) => state.seqBySession.set(session?.id || "__nosession__", seq),
+    shouldContinue: (session) => {
+      const cfg = source();
+      return !!cfg.enabled && cfg.dailyLogEnabled !== false && !planModeOf(state, session) && !isSessionSilent(session);
+    },
+    runSegment: (session, toSeq) => hybrid.runMemorySubagent({
+      ctx,
+      getConfig: () => source(),
+      paths,
+      state,
+      session,
+      dirs: paths.writeDirs(session?.header?.cwd ?? null),
+      isError: false,
+      getSeq: () => state.seqBySession.get(session?.id || "__nosession__") ?? session?.firstLiveSeq ?? 0,
+      setSeq: (seq) => state.seqBySession.set(session?.id || "__nosession__", seq),
+      toSeq,
+      logger,
+    }),
+  });
   const TURN_BUFFER_MAX = 30;
   // 字符上限提升到 30k（长工具型 request 的工具结果动辄数千字符，6k 上限会触发
   // 溢出保护清空 tool 块 → 闸门误判 → 记忆整体丢失）。
@@ -498,6 +521,13 @@ export function apply(ctx, config) {
     const sid = session?.id || "__nosession__";
     const bucket = bucketOf(sid);
     if (session) bucket.session = session;
+    // 关闭日志时断点跟随事件末尾；其他会话事件仍正常处理，不影响重整和预设状态。
+    if (source().dailyLogEnabled === false) {
+      if (Number.isFinite(event?.seq)) state.seqBySession.set(sid, event.seq + 1);
+      else subagentScheduler.skip(session);
+      bucket.turnBuffer = [];
+      bucket.sawErrorTurn = false;
+    }
     // 切换 session 时重置记忆子代理的增量断点（新会话从 firstLiveSeq 起算）。
     // 必须做：seq 按会话独立编号，沿用上一会话的断点会让 projectTurnMessages 取到空区间 →
     // 子代理静默 noop、日志永不落盘。
@@ -597,17 +627,20 @@ export function apply(ctx, config) {
       // 段一：位置 —— 三层记忆 + 各自可写性（只讲"是什么 / 谁能写"，不讲"何时写"）。
       const lead =
         "你拥有持久化、人类可直接编辑的 Markdown 记忆（真源是文件，不是数据库）。记忆分三层，读写权限不同：";
+      const logRole = cfg.dailyLogEnabled === false
+        ? "每日工作日志自动写入已关闭；已有日志仍可读取。你只读——不写、不改文件头、不重排。"
+        : "每日日志由记忆子代理每轮判定，实质变化才维护。你只读——不写、不改文件头、不重排。";
       const files = bridged
         ? "[记忆文件]\n" +
           "- 用户级 MEMORY.md（跨项目）：偏好与硬约束。可写——memory_note_user，或 memory_write / memory_update_section 的 scope='user'。\n" +
           "- 项目级 MEMORY.md（本项目）：约定、决策、踩坑。可写——memory_note，或 memory_write / memory_update_section 的 scope='project'。\n" +
-          "- 每日日志 memory/YYYY-MM-DD.md：记忆子代理每轮自动维护。你只读——不写、不改文件头、不重排。\n" +
+          `- ${logRole} 路径：memory/YYYY-MM-DD.md。\n` +
           "- 章节：按语义自己选章节名（章节不存在会自动新建），不要都塞进默认章节；memory_note / memory_note_user 省略 section 时落「项目约定」/「用户偏好」，仅当语义确实合适才省略。\n" +
           "当前项目已存在 WorkBuddy/CodeBuddy 记忆目录，本插件直接读写这些目录（不再单独创建 .deepseek-harness/memory/）。"
         : "[记忆文件]\n" +
           "- 用户级 ~/.deepseek-harness/MEMORY.md（跨项目）：偏好与硬约束。可写——memory_note_user，或 memory_write / memory_update_section 的 scope='user'。\n" +
           "- 项目级 .deepseek-harness/MEMORY.md（项目根下）：约定、决策、踩坑。可写——memory_note，或 memory_write / memory_update_section 的 scope='project'。\n" +
-          "- 每日日志 .deepseek-harness/memory/YYYY-MM-DD.md（项目根下）：记忆子代理每轮自动维护。你只读——不写、不改文件头、不重排。\n" +
+          `- ${logRole} 路径：.deepseek-harness/memory/YYYY-MM-DD.md。\n` +
           "- 章节：按语义自己选章节名（章节不存在会自动新建），不要都塞进默认章节；memory_note / memory_note_user 省略 section 时落「项目约定」/「用户偏好」，仅当语义确实合适才省略。";
 
       // 段二：读取 —— 与 [记忆文件] 同一套「标签：内容」行语法（每行都能竖着扫）。
@@ -654,55 +687,17 @@ export function apply(ctx, config) {
   // 原「防闲聊闸门 + 轻量兜底 + 错误捕获」（plugin）、「LLM 摘要分派」（smart）
   // 与「记忆写入总开关」(summarize) 均已删除，本函数收敛为单一路径：前置闸门 → 算错误信号 → 子代理。
   async function _settle(capturedTurn, isError, sid, boundSession) {
-    // 会话身份只取入参，**不回落**全局 state.activeSession：
-    // 宿主 session/event 的 session 参数恒为非空 Session 实例，bound.session 在生产路径不会缺失；
-    // 而回落全局会拿到"最近活跃的另一个会话"→ cwd 错 → 内容写进别的项目日志（issue #3 复发路径）。
-    // 真缺失时宁可跳过（下方 writeDirs(null) 返回空数组 → 提前 return），绝不写错地方。
+    // 会话身份只取入参，绝不回落全局 activeSession，避免跨项目写入。
     const session = boundSession;
     if (!session) return;
-    // 计划模式禁写（硬编码默认，无开关）：plan 模式是**会话级**状态 → 只拦该会话本身；写入路径在此一处拦截
-    if (planModeOf(state, session)) return;
     const cfg = source();
-    if (!cfg.enabled) return;
-    // 静默会话（极简等预设）不写任何记忆——记忆子代理在此一处提前返回。
-    if (isSessionSilent(session)) return;
-    const cwd = session?.header?.cwd ?? null;
-    const dirs = paths.writeDirs(cwd);
-    if (!dirs.length) return;
-
-    // 错误信号：request 级终态错误（任一 turn/end reason.kind==='error'）或 工具/代码执行期错误。
-    // 只作布尔传给子代理（错误现象本身在对话里，子代理自己看得到）——原 plugin 模式据此写
-    // MEMORY.md 的 `in-session 错误` 行，该链路已随 plugin 模式删除。
-    const effectiveIsError = isError || !!extractToolErrorText(capturedTurn);
-
-    // 原「记忆写入总开关」(summarize) 已删除——走到这里即写入。
-    // 停写只剩两条路：`enabled=false`（profile config）与 `silentPresets` 命中（会话预设级静默），二者均在上方拦截。
-    // hybrid：记忆子代理每轮必跑（定案——不走内容闸门；plan 模式与静默会话在上方已拦）。
-    // 失败【不】降级为任何轻量写入——
-    // 子代理内部不推进断点，下一次 turn/end 自动补蒸。
-    void hybrid
-      .runMemorySubagent({
-        ctx,
-        getConfig: () => source(),
-        paths,
-        state,
-        session,
-        dirs,
-        isError: effectiveIsError,
-        logger,
-        // 断点按会话分桶：全局单值在并发会话下会被互相重置，导致子代理静默 noop、日志不落盘。
-        getSeq: () => state.seqBySession.get(sid) ?? session?.firstLiveSeq ?? 0,
-        setSeq: (v) => state.seqBySession.set(sid, v),
-      })
-      .then((r) => {
-        // 终态台账：每轮结算留一行（info 级 → info.log），把子代理结果与其已算好的
-        // 统计量落盘。原先这些量算完即弃，导致「本轮跑没跑、成没成、写了几条」无从查证。
-        // 写入本身同样受 distillDebugLog 门控（emit 内部判定），失败静默、绝不影响主流程。
-        logger.for(sid, "subagent").info(`done ok=${!!r?.ok} mode=${r?.mode ?? "?"}`, {
-          ...(r?.stats ?? {}), cwd: cwd ?? "", isError: effectiveIsError,
-        });
-      })
-      .catch(() => {});
+    if (!cfg.enabled || cfg.dailyLogEnabled === false || planModeOf(state, session) || isSessionSilent(session)) return;
+    if (!paths.writeDirs(session?.header?.cwd ?? null).length) return;
+    const result = await subagentScheduler.schedule(session);
+    logger.for(sid, "subagent").info(`done ok=${!!result?.ok} mode=${result?.mode ?? "noop"}`, {
+      ...(result?.stats ?? {}), operation: result?.operation, cwd: session?.header?.cwd ?? "",
+      isError: isError || !!extractToolErrorText(capturedTurn),
+    });
   }
 
   // 立即结算并清空当前缓冲（供 debounce 到点、或收到新 user/message 时调用）。

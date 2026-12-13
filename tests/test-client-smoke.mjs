@@ -21,12 +21,21 @@ global.window = {
 };
 
 const moduleCache = new Map();
+const hookSetters = [];
+let openCardsSetter;
 function stubRequire(spec) {
   if (moduleCache.has(spec)) return moduleCache.get(spec);
   if (spec === "react") {
     const react = {
       createElement: (...a) => ({ stub: true, args: a }),
-      useState: (s) => [typeof s === "function" ? s() : s, () => {}],
+      useState: (s) => {
+        const initial = typeof s === "function" ? s() : s;
+        const set = (updater) => { set.value = typeof updater === "function" ? updater(set.value) : updater; };
+        set.value = initial;
+        if (initial && typeof initial === "object" && !Array.isArray(initial) && Object.keys(initial).length === 0) openCardsSetter = set;
+        hookSetters.push(set);
+        return [initial, set];
+      },
       useEffect: () => {},
       useMemo: (f) => f()
     };
@@ -213,6 +222,41 @@ const walked = { headers: [], bodies: [] };
   }
   for (let i = 2; i < node.args.length; i++) walk(node.args[i]);
 })(tree);
+
+const writeHeader = walked.headers.find((h) => h["aria-label"]?.includes("T:smartSummary"));
+if (!writeHeader) throw new Error("FAIL: 记忆写入卡片头不存在");
+writeHeader.onClick();
+const expandedTree = (() => {
+  const open = openCardsSetter;
+  if (!open) throw new Error("FAIL: 未找到折叠卡片 state");
+  open.value = { smartSummary: true };
+  const states = hookSetters.map((set) => set.value);
+  let i = 0;
+  const react = moduleCache.get("react");
+  const original = react.useState;
+  react.useState = () => [states[i], hookSetters[i++]];
+  try {
+    return entry.component({ t: (k) => "T:" + k, fetchModels: async () => [] });
+  } finally {
+    react.useState = original;
+  }
+})();
+const controls = [];
+(function findControls(node) {
+  if (node === null || node === undefined) return;
+  if (Array.isArray(node)) { for (const n of node) findControls(n); return; }
+  if (typeof node !== "object" || !Array.isArray(node.args)) return;
+  if (node.args[0] === "input") controls.push(node.args[1] || {});
+  for (let i = 2; i < node.args.length; i++) findControls(node.args[i]);
+})(expandedTree);
+const dailyToggle = controls.find((p) => p.type === "checkbox" && p.checked === true);
+if (!dailyToggle || !src.includes('toggle(t("dailyLogEnabledLabel"), t("dailyLogEnabledHint"), "dailyLogEnabled")')) {
+  throw new Error("FAIL: 记忆写入卡片缺少默认勾选的 dailyLogEnabled 复选框");
+}
+for (const field of ["subagentToolResultBudgetChars", "subagentTurnToolBudgetChars", "subagentTurnInputBudgetChars"]) {
+  if (!src.includes(`num("${field}")`)) throw new Error(`FAIL: 记忆写入卡片缺少 ${field} 输入框`);
+}
+console.log("daily log toggle in memory writes card + input budgets = OK");
 
 console.log("collapse cards =", walked.headers.length, "| open bodies =", walked.bodies.length);
 if (walked.headers.length !== 5) throw new Error("FAIL: expected 5 collapsible cards, got " + walked.headers.length);

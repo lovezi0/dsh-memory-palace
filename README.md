@@ -76,7 +76,7 @@
 
 ```bash
 dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.7
+# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.1
 ```
 
 方式二：clone 后本地安装（开发 / 修改源码场景）
@@ -119,11 +119,15 @@ dsh plugin --profile web remove dsh-memory-palace
 
 ## 版本历史
 
+- **1.8.8**
+    - **1.8.8-alpha.1**
+        - 🔥增加工作日志有界蒸馏输入+活动主题收束+普通过滤
+        - 🔥增加工作日志开关&默认预算
 - **1.8.7**
-    - 📦 npm publish v1.8.7
+    - 📦npm publish v1.8.7
     - **1.8.7-alpha.1**
         - 🐛 适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
-        - 📦 schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
+        - 📦schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
 - **1.8.6**
     - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) pr [#9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
     - 🐛消除跨会话写错项目目录的潜在路径风险

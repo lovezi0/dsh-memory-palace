@@ -1,7 +1,6 @@
 // memory-palace hybrid 模式：记忆子 agent（turn/end 触发的轻量工具循环）。
-// 职责（定案）：每轮必跑，判定+产出一体——无重点纯文本收尾（1 次调用）；有重点通过循环内
-// 白名单工具把格式化摘要写入今日工作日志（2-5 次调用）。只操作今日日志，三种操作：
-// 新增章节 / 章节内追加 / 标记删除（~~删除线~~ 墓碑），禁止覆盖整文件与物理删除。
+// 职责：日志开关启用时按请求判定，实质变化才写入；无重点纯文本收尾。
+// 工具循环支持新增 / 追加 / 活动章节替换 / 标删，禁止覆盖整文件与物理删除。
 // 架构依据：ctx.llm.stream 支持 GenerateOptions.tools，finish.kind ===
 // 'tool-calls' 时用 BlockAssembler.message() 回喂 assistant 消息 + createToolResultMessage
 // 回喂工具结果，自建循环；ctx.subagents 需活 Agent 作父，插件不可用。
@@ -11,7 +10,8 @@ import { join, dirname } from "node:path";
 import { BlockAssembler, createUserMessage, createToolResultMessage } from "@deepseek-ai/dsh-llm";
 import { todayISO, readMdSync } from "../common/text.mjs";
 import { eventsFrom } from "../common/session.mjs";
-import { appendToSectionText, upsertSectionText, createSectionText, markEntryDeletedText, parseSections, locateSection, ensureLogHeader } from "../common/sections.mjs";
+import { upsertSectionText, createSectionText, replaceSectionText, markEntryDeletedText, parseSections, locateSection, ensureLogHeader, sectionHasEntry } from "../common/sections.mjs";
+import { compressSubagentMessages, segmentProjectedEvents, eventEndSeq } from "../common/subagent-input.mjs";
 import { HYBRID_PROACTIVE, SUBAGENT_SYSTEM } from "./prompts.mjs";
 
 export { HYBRID_PROACTIVE };
@@ -77,18 +77,8 @@ async function streamTurn(ctx, params, timeoutMs) {
   return { finish, asm, stats: { chunks, deltaChars, firstChunkMs: tFirstChunk, elapsedMs: Date.now() - t0 } };
 }
 
-// 把本轮 surface 事件投影为消息数组（seq >= fromSeq）。
-// eventsFrom 兼容层（宿主 0.1.2-alpha.4 删除 Session.events getter）。
-// 投影去噪：user 侧排除【注入类消息】，只留真实用户对话。
-// 旧实现只看事件类型不看 source，导致首轮 lastSummarizedSeq 较小时把 agent-instructions
-// baseline（AGENTS.md，可达 ~19k 字符）、system-prompt 快照、skill-catalog、以及本插件
-// 自己的 E 投影全部当成"本轮对话"喂给子 agent（污染日志 + 白烧 token）。
-// 判定用【黑名单】而非白名单（fail-open）：source 存在且非 'user' 才排除——
-// 注入类消息（agent-instructions / plugin / skill-catalog / skill-invocation …）在 DSH 中
-// 必带 source.kind，故排除效果与白名单等价；而 source 缺失时保留，避免误丢真实用户请求
-// 导致子 agent 空转（与 index.mjs 的 turnBuffer 采集口径保持一致）。
-// assistant/message 与 tool/result 原样保留。
-// 导出供单测直接断言（tests/test-.mjs），运行时仍只在 runMemorySubagent 内调用。
+// 投影返回 {seq,message} 事件边界，供分段与断点提交使用。
+// user 侧排除注入类消息；source 缺失时 fail-open，避免误丢真实请求。
 export function projectTurnMessages(session, fromSeq) {
   const hist = [];
   for (const e of eventsFrom(session, fromSeq)) {
@@ -98,9 +88,24 @@ export function projectTurnMessages(session, fromSeq) {
     // deriveEventMessage 对 user/message 直接返回 event.data（含 source），故此处可安全读取。
     const srcKind = m.source?.kind;
     if (e.type === "user/message" && srcKind && srcKind !== "user") continue;
-    hist.push(m);
+    hist.push({ seq: e.seq, message: m, isUserRequest: e.type === "user/message" });
   }
   return hist;
+}
+
+export function projectTurnSegments(session, fromSeq, toSeq, cfg) {
+  const entries = projectTurnMessages(session, fromSeq).filter((x) => x.seq < toSeq);
+  // 先按真实用户请求分组，避免多个请求被拼进同一蒸馏上下文。
+  const requests = [];
+  for (const entry of entries) {
+    if (entry.isUserRequest || !requests.length) requests.push([]);
+    requests.at(-1).push(entry);
+  }
+  const groups = requests.flatMap((request) => segmentProjectedEvents(request, cfg));
+  return groups.map((segment) => {
+    const compressed = compressSubagentMessages(segment.messages, cfg);
+    return { ...segment, messages: compressed.messages, compression: compressed.stats };
+  });
 }
 
 // 今日日志回喂正文：≤ subagentLogBudget 全文；超出仅章节目录（标题 + 条目数 + 首条），
@@ -131,7 +136,7 @@ function buildLogBlock(dir, budget) {
 }
 
 // 循环内工具执行：仅两个白名单工具，其余一律报错（模型越权时结果回喂 isError，不中断循环）。
-async function execLoopTool(block, logFiles, cfg) {
+async function execLoopTool(block, logFiles, cfg, readSections) {
   const name = block.name;
   let args = {};
   try {
@@ -158,6 +163,7 @@ async function execLoopTool(block, logFiles, cfg) {
           missing.push(String(s).trim());
           continue;
         }
+        readSections.add(s.trim().replace(/^#+\s*/, "").replace(/\s+/g, " ").toLowerCase());
         parts.push(loc.lines.slice(loc.start, loc.end).join("\n").trim());
       }
       if (!parts.length) {
@@ -169,7 +175,7 @@ async function execLoopTool(block, logFiles, cfg) {
     if (name === "log_write_ops") {
       const ops = Array.isArray(args.ops) ? args.ops : [];
       if (!ops.length) return { ok: false, message: "ops 为空。" };
-      return await applyLogOps(logFiles, todayISO(), ops);
+      return await applyLogOps(logFiles, todayISO(), ops, readSections);
     }
     return {
       ok: false,
@@ -177,7 +183,7 @@ async function execLoopTool(block, logFiles, cfg) {
       name,
       message:
         `工具 ${name} 不存在，调用已拒绝。本环境仅提供两个工具：\n` +
-        `- log_write_ops：写入今日日志（ops 数组，支持 append / new_section / mark_delete）\n` +
+        `- log_write_ops：写入今日日志（ops 数组，支持 append / new_section / replace_section / mark_delete）\n` +
         `- log_read_section：读取今日日志中指定章节（sections 数组）\n` +
         `请立即改用 log_write_ops 提交 ops 完成本轮写入；不要调用其他工具，也不要直接结束。`,
     };
@@ -189,7 +195,7 @@ async function execLoopTool(block, logFiles, cfg) {
 // 把 ops 序列应用到每个日志文件（读-改-写，经全局写锁串行化）。op → sections 纯函数：
 // append=upsert（存在追加/不存在新增章节，"不强行匹配"）、new_section=已存在拒绝、
 // mark_delete=删除线墓碑（结构行保护）。
-function applyLogOps(logFiles, dateStr, ops) {
+function applyLogOps(logFiles, dateStr, ops, readSections = new Set()) {
   const apply = (md) => {
     let cur = md || "";
     const results = [];
@@ -204,6 +210,10 @@ function applyLogOps(logFiles, dateStr, ops) {
         continue;
       }
       if (op.op === "append") {
+        if (sectionHasEntry(cur, section, op.entry)) {
+          results.push({ op: "append", section, ok: true, message: "duplicate-skipped" });
+          continue;
+        }
         const r = upsertSectionText(cur, section, op.entry);
         results.push({ op: "append", section, ok: r.ok, message: r.reason });
         if (r.ok) cur = r.text;
@@ -211,42 +221,124 @@ function applyLogOps(logFiles, dateStr, ops) {
         const r = createSectionText(cur, section, op.entry);
         results.push({ op: "new_section", section, ok: r.ok, message: r.reason });
         if (r.ok) cur = r.text;
+      } else if (op.op === "replace_section") {
+        const normalized = section.replace(/^#+\s*/, "").replace(/\s+/g, " ").toLowerCase();
+        if (!readSections.has(normalized)) {
+          results.push({ op: op.op, section, ok: false, message: "replace-before-read：请先用 log_read_section 读取目标章节，或确认全文回喂中包含它。" });
+          continue;
+        }
+        const r = replaceSectionText(cur, section, op.oldText, op.newText);
+        results.push({ op: "replace_section", section, ok: r.ok, message: r.reason, actual: r.actual });
+        if (r.ok) cur = r.text;
       } else if (op.op === "mark_delete") {
         const r = markEntryDeletedText(cur, section, op.oldText);
         results.push({ op: "mark_delete", section, ok: r.ok, message: r.reason });
         if (r.ok && r.text !== undefined) cur = r.text;
       } else {
-        results.push({ op: op.op, ok: false, message: "未知 op（仅 append/new_section/mark_delete）" });
+        results.push({ op: op.op, ok: false, message: "未知 op（仅 append/new_section/replace_section/mark_delete）" });
       }
     }
     return { cur, results };
   };
   return withLogLock(logFiles[0], async () => {
-    const all = [];
+    const prepared = [];
+    const results = [];
     for (const file of logFiles) {
       let md = "";
       try {
         md = readFileSync(file, "utf8");
       } catch { /* 文件尚不存在 */ }
-      const { cur, results } = apply(md);
-      // 落盘前确保文件头为规范 `# YYYY-MM-DD`（空文件/首行空/直接以 ## 开头
-      // 三种形态都会补上；已有同日标题则原样）。仅在写入时补齐，不回填历史文件。
-      const withHeader = ensureLogHeader(cur, dateStr);
-      if (withHeader !== md) {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(file, withHeader, "utf8");
+      const applied = apply(md);
+      results.push(...applied.results);
+      if (applied.results.some((r) => !r.ok)) {
+        return { ok: false, applied: 0, total: results.length, results, date: dateStr };
       }
-      all.push(...results);
+      prepared.push({ file, md, text: ensureLogHeader(applied.cur, dateStr) });
     }
-    const applied = all.filter((r) => r.ok).length;
-    return { ok: true, applied, total: all.length, results: all, date: dateStr };
+    for (const item of prepared) {
+      if (item.text === item.md) continue;
+      await mkdir(dirname(item.file), { recursive: true });
+      await writeFile(item.file, item.text, "utf8");
+    }
+    const applied = results.filter((r) => r.ok).length;
+    return { ok: true, applied, total: results.length, results, date: dateStr };
   });
 }
 
-// 记忆子 agent 主入口。每轮必跑（定案：不走闸门）；plan 模式拦截由调用方（index.mjs _settle）负责。
+async function runSegmentLoop({ ctx, provider, model, system, timeoutMs, messages, tools, session, logFiles, cfg, readSections, operationTypes, segment, dbg, dbgFail }) {
+  let appliedWrites = 0;
+  let toolAttempts = 0;
+  let unknownHits = 0;
+  let retries = 0;
+  const unknownNames = new Set();
+  const stats = (round) => ({ round, appliedWrites, toolAttempts, unknownHits, retries, unknownNames: [...unknownNames] });
+  for (let round = 0; round < MAX_ROUNDS; round++) {
+    const { finish, asm, stats: llmStats } = await streamTurn(
+      ctx,
+      { provider, model, system, messages, tools, sessionId: session.id, purpose: "memory-subagent" },
+      timeoutMs,
+    );
+    dbg("stream turn", { round, ...llmStats });
+    if (finish.kind === "stop") {
+      if (appliedWrites > 0) {
+        dbg("done", { round, mode: "written", appliedWrites, fromSeq: segment.fromSeq, toSeq: segment.toSeq });
+        return { ok: true, mode: "written", stats: stats(round) };
+      }
+      if (toolAttempts === 0) {
+        dbg("done", { round, mode: "noop", fromSeq: segment.fromSeq, toSeq: segment.toSeq });
+        return { ok: true, mode: "noop", stats: stats(round) };
+      }
+      if (unknownHits > 0 && retries < MAX_RETRY) {
+        retries++;
+        const names = [...unknownNames].join("、");
+        messages.push(createUserMessage({
+          content: [{ type: "text", text:
+            `你刚才调用了不存在的工具（${names}），且尚未向日志写入任何内容，任务未完成。\n` +
+            `本轮唯一可用的写入工具是 log_write_ops（ops 支持 append / new_section / replace_section / mark_delete）；` +
+            `需要读取章节时用 log_read_section。请立即重新提交写入。\n` +
+            `若你重新判定本轮确实没有值得记录的内容，请输出一行纯文本说明后结束。` }],
+          source: { kind: "plugin:dsh-memory-palace" },
+        }));
+        dbgFail("retry after unknown tool", { retries, names });
+        continue;
+      }
+      dbgFail("no write applied", { round, toolAttempts, unknownHits, retries });
+      return { ok: false, mode: "no-write", stats: stats(round) };
+    }
+    if (finish.kind !== "tool-calls") {
+      dbgFail(`finish ${finish.kind}`, { round });
+      return { ok: false, mode: `finish-${finish.kind}`, stats: stats(round) };
+    }
+    messages.push(asm.message({ kind: "model", provider, model }));
+    const calls = asm.blocks().filter((b) => b.type === "tool-call");
+    dbg("tool-calls round", { round, calls: calls.length, names: calls.map((c) => c.name) });
+    for (const call of calls) {
+      toolAttempts++;
+      const result = await execLoopTool(call, logFiles, cfg, readSections);
+      for (const op of result.results || []) if (op.ok) operationTypes.add(op.op);
+      if (result.unknown) {
+        unknownHits++;
+        unknownNames.add(call.name);
+      }
+      if (result.ok && result.applied > 0) appliedWrites += result.applied;
+      const body = result.ok && result.content !== undefined ? String(result.content) : JSON.stringify(result);
+      messages.push(createToolResultMessage({
+        callId: call.id,
+        content: [{ type: "text", text: body }],
+        isError: !result.ok,
+      }));
+      if (!result.ok) dbgFail(`tool ${call.name} rejected`, { message: result.message, opApplied: result.applied });
+      else dbg("tool ok", { name: call.name, applied: result.applied, total: result.total });
+    }
+  }
+  dbgFail("max-rounds exceeded", { rounds: MAX_ROUNDS });
+  return { ok: false, mode: "max-rounds", stats: stats(MAX_ROUNDS) };
+}
+
+// 记忆子 agent 主入口。日志开关启用时按请求判定；plan 与静默拦截由调用方负责。
 // 返回 { ok, mode }：mode = "noop"（无重点收尾）| "written"（有落盘）| "no-tool-support"；
 // ok=false 表示整体失败（不推进断点、下一次 turn/end 自动补蒸；不降级为任何轻量写入）。
-export async function runMemorySubagent({ ctx, getConfig, paths, state, session, dirs, isError, getSeq, setSeq, logger }) {
+export async function runMemorySubagent({ ctx, getConfig, paths, state, session, dirs, isError, getSeq, setSeq, toSeq, logger }) {
   const cfg = getConfig();
   // 增量断点按会话取用：调用方（index.mjs）注入 getSeq/setSeq（按 sessionId 分桶）。
   // 未注入时回落全局 state.lastSummarizedSeq，保持旧行为与向后兼容。
@@ -261,9 +353,9 @@ export async function runMemorySubagent({ ctx, getConfig, paths, state, session,
   const logSink = typeof logger?.for === "function" ? logger.for(session?.id, "subagent") : null;
   const dbgFail = logSink ? logSink.dbgFail : () => {};
   const dbg = logSink ? logSink.dbg : () => {};
-  if (!cfg.enabled || !session || !dirs.length) {
-    dbgFail("disabled or no session/dirs", { enabled: !!cfg.enabled, hasSession: !!session, dirs: dirs.length });
-    return { ok: false, mode: "disabled" };
+  if (!cfg.enabled || cfg.dailyLogEnabled === false || !session || !dirs.length) {
+    dbgFail("disabled or no session/dirs", { enabled: !!cfg.enabled, dailyLogEnabled: cfg.dailyLogEnabled !== false, hasSession: !!session, dirs: dirs.length });
+    return { ok: false, mode: cfg.dailyLogEnabled === false ? "skipped-disabled" : "disabled" };
   }
   const resolved = await resolveModel(cfg, ctx, session);
   if (!resolved) {
@@ -273,15 +365,23 @@ export async function runMemorySubagent({ ctx, getConfig, paths, state, session,
   const { provider, model } = resolved;
   dbg("entry", { sessionId: session.id, fromSeq: readSeq(), provider, model });
 
-  const hist = projectTurnMessages(session, readSeq());
-  if (!hist.length) {
+  const segments = projectTurnSegments(session, readSeq(), Number.isFinite(toSeq) ? toSeq : eventEndSeq(session), cfg);
+  if (!segments.length) {
     dbg("no events in range", { fromSeq: readSeq() });
-    return { ok: true, mode: "noop" };
+    writeSeq(Number.isFinite(toSeq) ? toSeq : eventEndSeq(session));
+    return { ok: true, mode: "noop", stats: { round: 0, appliedWrites: 0, toolAttempts: 0 } };
   }
 
   const log = buildLogBlock(dirs[0], cfg.subagentLogBudget || 20000);
   const logFiles = dirs.map((dir) => join(dir, `${todayISO()}.md`));
+  const readSections = new Set();
+  if (!log.oversized) {
+    for (const section of parseSections(log.body).sections) readSections.add(section.title.replace(/\s+/g, " ").toLowerCase());
+  }
   dbg("log feed", { file: log.file, oversized: log.oversized, chars: log.body.length, logFiles: logFiles.length });
+  let allAppliedWrites = 0;
+  let allToolAttempts = 0;
+  const operationTypes = new Set();
 
   // 首轮 user 消息：本轮对话已在 hist 中逐条保留，末尾追加日志回喂 + 任务指令。
   const brief = isError ? "\n\n（提示：本轮对话中出现过错误信号，错误现象值得记录。）" : "";
@@ -321,6 +421,7 @@ export async function runMemorySubagent({ ctx, getConfig, paths, state, session,
         "批量写入今日工作日志（只能操作今日日志）。ops 数组，每个元素：\n" +
         '- {"op":"append","section":"章节名","entry":"条目文本（一行，结论先行+关键细节，【不带 - 前缀】——插件会自动补）"}：章节存在则末尾追加，不存在则自动新增章节（不要强行匹配语义不符的章节）；\n' +
         '- {"op":"new_section","section":"新章节名","entry":"首条条目（不带 - 前缀）"}：显式新建章节（已存在会拒绝，改用 append）；\n' +
+        '- {"op":"replace_section","section":"活动章节名","oldText":"当前完整章节（含 ## 标题）","newText":"收束后的完整章节（含同名 ## 标题）"}：收束连续工作当前状态；须先读取该章节，oldText 与磁盘不一致会拒绝；保留仍有效的约束、结论、缺陷、待办与入口；\n' +
         '- {"op":"mark_delete","section":"章节名","oldText":"日志中该条目原文（可带或不带 - 前缀）"}：把重复/过时/被推翻的旧条目标记为删除线墓碑（非物理删除），oldText 逐行匹配，匹配失败会被拒绝；\n' +
         "一条消息可带多个 ops 一次提交；entry 为客观第三人称单行文本（不带列表符），禁止对话体与任何标签。",
       parameters: {
@@ -334,10 +435,11 @@ export async function runMemorySubagent({ ctx, getConfig, paths, state, session,
               type: "object",
               additionalProperties: false,
               properties: {
-                op: { type: "string", description: "append | new_section | mark_delete" },
+                op: { type: "string", description: "append | new_section | replace_section | mark_delete" },
                 section: { type: "string", description: "章节标题（不含 ## 前缀）。" },
                 entry: { type: "string", description: "append/new_section 的条目文本（一行）。" },
-                oldText: { type: "string", description: "mark_delete 的目标条目原文。" },
+                oldText: { type: "string", description: "mark_delete 的目标条目原文；replace_section 的完整旧章节。" },
+                newText: { type: "string", description: "replace_section 的完整新章节（含同名 ## 标题）。" },
               },
               required: ["op", "section"],
             },
@@ -349,106 +451,39 @@ export async function runMemorySubagent({ ctx, getConfig, paths, state, session,
   ];
 
   const system = SUBAGENT_SYSTEM();
-  const messages = [...hist, kickoff];
   const timeoutMs = cfg.summaryTimeoutMs || 60000;
-
-  try {
-    // 本轮工具执行统计——appliedWrites=成功落盘 ops 数、toolAttempts=调用过工具次数、
-    // unknownHits/unknownNames=误调未知工具次数与点名（供 stop 三态判定与催促重试文案）。
-    let appliedWrites = 0;
-    let toolAttempts = 0;
-    let unknownHits = 0;
-    let retries = 0;
-    const unknownNames = new Set();
-    // 随返回值带上统计量，供调用方（index.mjs _settle）写终态台账行。
-    // 这些量原本算完即弃，却是排障刚需（本轮跑没跑、成没成、写了几条、误调几次）。
-    const stats = (round) => ({
-      round, appliedWrites, toolAttempts, unknownHits, retries, unknownNames: [...unknownNames],
-    });
-    for (let round = 0; round < MAX_ROUNDS; round++) {
-      // 带上 sessionId：宿主据此为支持会话亲和的网关补 x-opencode-session 等路由头
-      // （OpenCode Go 缺该头会直接 400 MissingSessionID，记忆子代理将整轮静默失败）。
-      // purpose 标注这是辅助调用（非主对话）：适配器可据此映射到模型不可见的传输元数据，
-      // 也让主对话判定（按 sessionId 有无 + purpose 是否为空）不把本轮当主请求。
-      const { finish, asm, stats: llmStats } = await streamTurn(
-        ctx,
-        { provider, model, system, messages, tools, sessionId: session.id, purpose: "memory-subagent" },
-        timeoutMs,
-      );
-      // LLM 流统计（debug 级 → debug.log）：每轮一次，直接看得到耗时与流进度。
-      // ⚠️ 必须解构成 `llmStats` 而非 `stats`：本循环体内已有 `const stats = (round) => …`（结算统计量
-      //    函数），同名解构会把它遮蔽，导致后面的 `stats(round)` 抛 "stats is not a function"。
-      dbg("stream turn", { round, ...llmStats });
-      if (finish.kind === "stop") {
-        // stop 三态判定（修复：误调未知工具后模型直接收尾 → 日志丢失且断点被无脑推进）。
-        // ① 有落盘 → 正常完成，推进断点。
-        if (appliedWrites > 0) {
-          writeSeq(session.seq);
-          dbg("done", { round, mode: "written", appliedWrites });
-          return { ok: true, mode: "written", stats: stats(round) };
-        }
-        // ② 从未调用任何工具 → 模型判定本轮无实质内容（noop），推进断点。
-        if (toolAttempts === 0) {
-          writeSeq(session.seq);
-          dbg("done", { round, mode: "noop" });
-          return { ok: true, mode: "noop", stats: stats(round) };
-        }
-        // ③ 命中过未知工具且零写入 → 回告工具清单 + 催促重试（预算 MAX_RETRY 次）。
-        if (unknownHits > 0 && retries < MAX_RETRY) {
-          retries++;
-          const names = [...unknownNames].join("、");
-          messages.push(createUserMessage({
-            content: [{ type: "text", text:
-              `你刚才调用了不存在的工具（${names}），且尚未向日志写入任何内容，任务未完成。\n` +
-              `本轮唯一可用的写入工具是 log_write_ops（ops 支持 append / new_section / mark_delete）；` +
-              `需要读取章节时用 log_read_section。请立即重新提交写入。\n` +
-              `若你重新判定本轮确实没有值得记录的内容，请输出一行纯文本说明后结束。` }],
-            source: { kind: "plugin:dsh-memory-palace" },
-          }));
-          dbgFail("retry after unknown tool", { retries, names });
-          continue;
-        }
-        // ④ 重试预算耗尽 / 已知工具用错后自主放弃 → 零写入，不推进断点（下一轮 turn/end 补蒸）。
-        dbgFail("no write applied", { round, toolAttempts, unknownHits, retries });
-        return { ok: false, mode: "no-write", stats: stats(round) };
-      }
-      if (finish.kind !== "tool-calls") {
-        // max-tokens 等异常收尾：返回失败，断点不推进——下一次 turn/end 子代理自动补蒸。
-        // 定案：不降级为轻量原文写入（无格式原文会破坏日志章节化结构），宁缺勿滥。
-        dbgFail(`finish ${finish.kind}`, { round });
-        return { ok: false, mode: `finish-${finish.kind}`, stats: stats(round) };
-      }
-      messages.push(asm.message({ kind: "model", provider, model }));
-      const calls = asm.blocks().filter((b) => b.type === "tool-call");
-      dbg("tool-calls round", { round, calls: calls.length, names: calls.map((c) => c.name) });
-      for (const call of calls) {
-        toolAttempts++;
-        const result = await execLoopTool(call, logFiles, cfg);
-        if (result.unknown) {
-          unknownHits++;
-          unknownNames.add(call.name);
-        }
-        if (result.ok && result.applied > 0) appliedWrites += result.applied;
-        const body = result.ok && result.content !== undefined ? String(result.content) : JSON.stringify(result);
-        messages.push(
-          createToolResultMessage({
-            callId: call.id,
-            content: [{ type: "text", text: body }],
-            isError: !result.ok,
-          }),
-        );
-        if (!result.ok) dbgFail(`tool ${call.name} rejected`, { message: result.message, opApplied: result.applied });
-        else dbg("tool ok", { name: call.name, applied: result.applied, total: result.total });
-      }
+  for (const segment of segments) {
+    // 热改关闭允许当前工具循环完成，但不再启动下一分段。
+    if (getConfig().dailyLogEnabled === false) {
+      return { ok: false, mode: "skipped-disabled", stats: { appliedWrites: allAppliedWrites, toolAttempts: allToolAttempts } };
     }
-    dbgFail("max-rounds exceeded", { rounds: MAX_ROUNDS });
-    return { ok: false, mode: "max-rounds", stats: stats(MAX_ROUNDS) };
-  } catch (e) {
-    if (e?.name === "TimeoutError" || /timeout|abort/i.test(String(e?.message))) {
-      dbgFail("timeout", { timeoutMs });
-      return { ok: false, mode: "timeout" };
+    dbg("segment", { fromSeq: segment.fromSeq, toSeq: segment.toSeq, ...segment.compression });
+    const messages = [...segment.messages, kickoff];
+    try {
+      const result = await runSegmentLoop({
+        ctx, provider, model, system, timeoutMs, messages, tools, session, logFiles, cfg,
+        readSections, operationTypes, segment, dbg, dbgFail,
+      });
+      allToolAttempts += result.stats?.toolAttempts || 0;
+      if (!result.ok) {
+        result.stats = { ...result.stats, appliedWrites: allAppliedWrites, toolAttempts: allToolAttempts };
+        return result;
+      }
+      allAppliedWrites += result.stats?.appliedWrites || 0;
+      writeSeq(segment.toSeq);
+    } catch (e) {
+      if (e?.name === "TimeoutError" || /timeout|abort/i.test(String(e?.message))) {
+        dbgFail("timeout", { timeoutMs });
+        return { ok: false, mode: "timeout", stats: { appliedWrites: allAppliedWrites, toolAttempts: allToolAttempts } };
+      }
+      dbgFail("error", { message: e?.message || String(e) });
+      return { ok: false, mode: "error", message: e?.message || String(e), stats: { appliedWrites: allAppliedWrites, toolAttempts: allToolAttempts } };
     }
-    dbgFail("error", { message: e?.message || String(e) });
-    return { ok: false, mode: "error", message: e?.message || String(e) };
   }
+  return {
+    ok: true,
+    mode: allAppliedWrites > 0 ? "written" : "noop",
+    operation: allAppliedWrites > 0 ? (operationTypes.has("replace_section") ? "replace_section" : "append") : "noop",
+    stats: { appliedWrites: allAppliedWrites, toolAttempts: allToolAttempts, segments: segments.length },
+  };
 }

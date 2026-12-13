@@ -12,6 +12,7 @@ dsh-memory-palace/
 │   │   ├── paths.mjs          #   createPaths 工厂（buddyDirs / writeDirs / memoryFileOf，cwd 参数化）
 │   │   ├── records.mjs        #   appendLineDedup / findMatches / removeLineByMatch / recentLogDates（纯函数）
 │   │   ├── sections.mjs       #   章节纯函数：parse/locate/append/upsert/create/replace/markEntryDeleted（hybrid 用）
+│   │   ├── subagent-input.mjs #   子代理输入压缩、事件分段、单会话串行调度（v1.8.8）
 │   │   ├── logger.mjs         #   统一日志落盘：createLogger（profile 目录 .memory-palace/logs/<sid>/{info,debug}.log，按级别分流）
 │   │   └── user-commands.mjs  #   自定义指令真源：createUserCommands（<profile>/.memory-palace/user-commands.md，同步读 + mtime 缓存 + 原子写）
 │   ├── hybrid/                # 记忆子代理独立模块（v1.8.0 起为唯一写入路径，由 index.mjs 无条件装配）
@@ -135,7 +136,11 @@ $DSH_HOME/profiles/<profile>/.memory-palace/logs/<session-id>/
 - **日志永不过期**：日志作为子代理维护的证据层保留，v1.8.0 起 `records.prune()` 与 `dailyLogRetentionDays` 配置一并删除。
 - **写入并发**：子代理日志落盘经模块级 promise 链（`withLogLock`）串行化，防与另一条写入路径并发覆盖。
 - **多章节读取（A 改进）**：`log_read_section` 接受 `sections: string[]`，一次读取多个章节合并返回（未找到的注明）；prompt 强制要求多章节单次传齐（C 改进），避免多轮往返。目录模式典型流程 2-3 轮即可完成。
-- **失败不降级**：子代理超 6 轮 / 超时 / 模型不支持 tools → 本轮放弃，**不写任何轻量原文**（会破坏日志章节化结构）；断点不推进，下一次 turn/end 子代理自动补蒸。
+- **失败不降级**：子代理超 6 轮 / 超时 / 模型不支持 tools → 当前分段放弃，**不写任何轻量原文**（会破坏日志章节化结构）；当前段断点不推进，下一次结算只补该段及后续事件。
+- **有界输入（v1.8.8）**：`common/subagent-input.mjs` 先按真实用户请求分组，再按完整事件边界分段；剔除 reasoning，按文件/搜索/命令/查询语义压缩工具结果，错误优先。单项文本 4000、单段工具结果 30000、单段对话 60000 字符；预算不含 system、工具 schema 与日志回喂。
+- **逐段断点与串行**：外层 `createSubagentScheduler` 固定 `[fromSeq,toSeq)` 区间，每会话单循环。段内 noop 或全部写入成功才推进至该段末尾；新事件留下一轮，运行中关闭日志不再启动下一分段。关闭期断点跟随事件末尾，重开不回补。
+- **活动章节收束（v1.8.8）**：`log_write_ops` 新增 `replace_section`，`oldText` 为完整旧章节并充当乐观锁，`newText` 保留同名标题。全文回喂或 `log_read_section` 已读取目标章节才允许替换，目录模式必须先读；stale/未读取/标题不一致均拒绝。多文件先在内存校验，失败零落盘；文件系统异常仍按既有错误返回，不声称跨文件事务。
+- **每日日志开关**：`dailyLogEnabled` 默认 true，位于设置 → 记忆 → 记忆写入。关闭只停止日志蒸馏与落盘，不影响长期记忆工具、记忆读取、已有日志投影和重整；提示词随配置分支切换。
 - **踩坑**：`node:fs` 的 `writeFile`/`mkdir` 是 callback 版，`await` 会抛 `ERR_INVALID_CALLBACK` 被 catch 吞掉导致静默不落盘——写文件一律用 `node:fs/promises`。
 
 ### 调用时序
