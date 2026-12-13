@@ -2,7 +2,7 @@
 
 把 WorkBuddy 的文件式记忆系统移植进 [DeepSeek Harness](https://www.deepseek.com/harness/) —— 为 Harness 提供**跨会话持久化、人类可直接编辑的 Markdown 记忆**。
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com) [![npm](https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&labelColor=000000&color=ff4b01)](https://www.npmjs.com/package/dsh-memory-palace) [![DeepSeek Harness:0.2.3-alpha.4](https://img.shields.io/badge/DeepSeek%20Harness-0.2.3--alpha.4-success.svg?labelColor=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness) [![Desktop: supported](https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE)](#安装)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com) [![npm](https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&labelColor=000000&color=ff4b01)](https://www.npmjs.com/package/dsh-memory-palace) [![DeepSeek Harness:0.3.0-rc.1](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-success.svg?labelColor=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness) [![Desktop: supported](https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE)](#安装)
 
 ## 特性
 
@@ -76,7 +76,7 @@
 
 ```bash
 dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.7-alpha.1
+# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.7
 ```
 
 方式二：clone 后本地安装（开发 / 修改源码场景）
@@ -120,6 +120,7 @@ dsh plugin --profile web remove dsh-memory-palace
 ## 版本历史
 
 - **1.8.7**
+    - 📦 npm publish v1.8.7
     - **1.8.7-alpha.1**
         - 🐛 适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
         - 📦 schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
@@ -130,7 +131,7 @@ dsh plugin --profile web remove dsh-memory-palace
 - **1.8.5**
     - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) pr [#7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
 - **1.8.4**
-    - npm publish v1.8.4
+    - 📦 npm publish v1.8.4
     - **1.8.4-alpha.2**
         - 🐛用户自定义指令前缀多行指令粘连修复
         - 💥移除插件用户记忆过时工具
@@ -146,8 +147,8 @@ dsh plugin --profile web remove dsh-memory-palace
 - **1.8.2**
     - 💪内置prompt剪枝优化
 - **1.8.1**
-    - 更改插件兼容性定义为 engines.dsh
-    - npm publish v1.8.1
+    - 📦 更改插件兼容性定义为 engines.dsh
+    - 📦 npm publish v1.8.1
     - **1.8.1-alpha.4**
         - 💪跟随官方移除 webRuntime 更改为 webStartup
         - 💪适配deepseek harness 0.2.1-alpha.1
