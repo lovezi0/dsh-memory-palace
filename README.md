@@ -76,7 +76,7 @@
 
 ```bash
 dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.1
+# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.2
 ```
 
 方式二：clone 后本地安装（开发 / 修改源码场景）
@@ -120,6 +120,8 @@ dsh plugin --profile web remove dsh-memory-palace
 ## 版本历史
 
 - **1.8.8**
+    - **1.8.8-alpha.2**
+        - 🐛修复全新项目首次写入记忆报 ENOENT 的问题 [issue #10](https://github.com/lovezi0/dsh-memory-palace/issues/10)
     - **1.8.8-alpha.1**
         - 🔥增加工作日志有界蒸馏输入+活动主题收束+普通过滤
         - 🔥增加工作日志开关&默认预算

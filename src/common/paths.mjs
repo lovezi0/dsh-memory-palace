@@ -3,6 +3,16 @@
 // 避免依赖闭包 activeCwd 造成「会话 cwd ≠ 活跃 cwd」时写错位置。
 import { join, dirname } from "node:path";
 import { existsSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+
+// 写入前的父目录确保：所有 MEMORY.md / 日志写入路径共用本函数。
+// 记忆目录按需创建（不预建 buddy 目录），新项目首次写入时 .deepseek-harness 尚不存在；
+// 若各写入点各自决定是否 mkdir，新增路径极易漏掉（ENOENT 只在全新目录暴露）。
+export async function ensureParent(file) {
+  if (!file) return file;
+  await mkdir(dirname(file), { recursive: true });
+  return file;
+}
 
 /**
  * @param {() => object} getConfig - 读取当前生效配置（settings 热读）。
@@ -80,5 +90,5 @@ export function createPaths(getConfig, getCwd = () => null) {
     return [join(dir, "MEMORY.md")];
   }
 
-  return { buddyDirs, readDirs, writeDirs, dshDailyDir, dshMemoryFile, isDshDir, memoryFileOf, memoryReadCandidates };
+  return { buddyDirs, readDirs, writeDirs, dshDailyDir, dshMemoryFile, isDshDir, memoryFileOf, memoryReadCandidates, ensureParent };
 }

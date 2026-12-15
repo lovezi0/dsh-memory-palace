@@ -174,6 +174,7 @@ export function registerHybridTools({ ctx, getConfig, paths, state }) {
                 skipped++;
                 continue;
               }
+              await paths.ensureParent(file);
               await writeFile(file, r.text, "utf8");
               wrote++;
               flattened = flattened || r.flattened === true;
@@ -264,6 +265,7 @@ export function registerHybridTools({ ctx, getConfig, paths, state }) {
               : `更新被拒绝（${r.reason}）：请先 memory_read 重读后再试。`;
             return { ok: false, message: msg, actual: r.actual ?? "" };
           }
+          await paths.ensureParent(file);
           await writeFile(file, r.text, "utf8");
           const scopeKey = args.scope === "user" ? "user" : "project";
           return {
@@ -335,6 +337,7 @@ export function registerHybridTools({ ctx, getConfig, paths, state }) {
         try {
           // 原子替换：cover 同目录写入 → 完整性校验 → 备份 → rename → 失败回滚
           const coverFile = join(dirname(file), "memory-cover.md");
+          await paths.ensureParent(coverFile);
           await writeFile(coverFile, stamped, "utf8");
           if (!readMdSync(coverFile)) {
             await import("node:fs/promises").then((m) => m.unlink(coverFile)).catch(() => {});
