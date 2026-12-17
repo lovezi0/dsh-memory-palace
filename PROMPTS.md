@@ -38,7 +38,7 @@
 ### 2.1 记忆总述与 `[记忆文件]`（两种形态，按是否桥接 buddy 目录切换）
 - **总述**（一句）：记忆真源是 Markdown 文件而非数据库，分三层、读写权限不同。
 - **`[记忆文件]`** 四条，每条自带权限：用户级 MEMORY.md / 项目级 MEMORY.md **可写**（`memory_note_user` / `memory_note`，或 `memory_write` / `memory_update_section` 的对应 `scope`）；每日日志由记忆子代理每轮自动维护，agent **只读**——不写、不改文件头、不重排；**章节**一条要求按语义自选章节名、别都塞默认章节，并说明 `memory_note` 系列省略 `section` 时的默认落点（「项目约定」/「用户偏好」）。
-- **两形态差异只在路径与桥接说明**：已桥接（`paths.buddyDirs().length > 0`）→ 只给角色名 + 「当前项目已存在 WorkBuddy/CodeBuddy 记忆目录…不再单独创建 `.deepseek-harness/memory/`」；未桥接 → 三条分别带 `~/.deepseek-harness/MEMORY.md` / `.deepseek-harness/MEMORY.md`（项目根下）/ `.deepseek-harness/memory/YYYY-MM-DD.md`（项目根下）。
+- **两形态差异只在路径与桥接说明**：已桥接（`paths.buddyDirs().length > 0`）→ 用户级路径按配置输出，项目级只给角色名，附「当前项目已存在 WorkBuddy/CodeBuddy 记忆目录…不再单独创建 `<workspaceMemoryDir>`/」；未桥接 → 三条分别带 `<userMemoryPath>` / `<dirname(workspaceMemoryDir)>/MEMORY.md`（项目根下）/ `<workspaceMemoryDir>/YYYY-MM-DD.md`（项目根下）。路径由 `memoryDisplayPaths(cfg)` 从当前配置派生（未配置回落默认 `~/.deepseek-harness/MEMORY.md` / `.deepseek-harness/memory`），与 `[边界]` 举例保持同步。
 
 ### 2.2 `[读取]`（五条标签式，语义逐字保留）
 
@@ -53,7 +53,7 @@
 
 ### 2.3 `[边界]`（原 `antiMangle` 并入，两条 `- ` 条目）
 - `- 记忆是补充，不替代回答与交付：不要把记忆原文直接当答案，也不要用读记忆代替动手核实。`
-- `- 提及记忆文件路径时一律用 ~ 简写…`：提及记忆文件路径时不要逐字拼写绝对路径——真机踩坑：AI 转述绝对路径易缺分隔符（`~/.deepseek-harness` 被拼成 `~.deepseek-harness`）。
+- `- 提及记忆文件路径时一律用 ~ 简写…`：提及记忆文件路径时不要逐字拼写绝对路径——真机踩坑：AI 转述绝对路径易缺分隔符（默认举例 `~/.deepseek-harness` 被拼成 `~.deepseek-harness`）；举例路径取自配置派生值。
 
 ### 2.4 写入分工 `[写入分工]`（v1.8.0 起恒为 `HYBRID_PROACTIVE`）
 | 分支 | 注入文案 | 意图 |
@@ -109,7 +109,7 @@
 - `已有记忆归类`：**强化**→不写或并入原句；**修正 / 推翻**→整章节精确替换或标删（只叙述旧→新、而文件已含新结论的算强化）；**补充**→追加；**三类都不属**→不写就是正确的沉淀。
 - `怎么写`：优先 `memory_update_section` 合并 / 改写，其次 `memory_write` 追加（章节不存在自动新建）；一次一事实；绝不手写覆盖。
 - `全量重整`：仅「超预算 且 距上次重整 ≥ 冷却期」两条件同时满足可 `memory_reorganize`，只允许落盘一次。
-- `重整取材`：必须用文件读取工具直接读 MEMORY.md 与 `memory/YYYY-MM-DD.md`（含更早日期）——`memory_read` 被禁用，它只覆盖近三天。
+- `重整取材`：必须用文件读取工具直接读 MEMORY.md 与每日日志目录下的 `YYYY-MM-DD.md`（含更早日期）——`memory_read` 被禁用，它只覆盖近三天。
 - `门禁不过`：不要反复尝试——未超预算→`memory_update_section` 日常维护；冷却期内→停止并如实报告，不得换工具凑数。
 - `用户级`：禁止全量重整，只允许增量写入与整章节精确替换。
 - `密级`：不写密钥 / token / 密码 / 个人身份信息——除非用户明确要求，否则不记录任何凭据。

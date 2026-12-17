@@ -1,8 +1,27 @@
-# dsh-memory-palace <img src="assets/memory-icon.svg" width="36" height="36" alt="dsh-memory-palace" />
+<h1 align="center">dsh-memory-palace </h1>
 
-把 WorkBuddy 的文件式记忆系统移植进 [DeepSeek Harness](https://www.deepseek.com/harness/) —— 为 Harness 提供**跨会话持久化、人类可直接编辑的 Markdown 记忆**。
+<p align="center">
+    <img src="assets/memory-icon.svg" width="128" height="128" alt="dsh-memory-palace" />
+</p>
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE) [![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com) [![npm](https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&labelColor=000000&color=ff4b01)](https://www.npmjs.com/package/dsh-memory-palace) [![DeepSeek Harness:0.3.0-rc.1](https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-success.svg?labelColor=4D6BFE)](https://github.com/deepseek-ai/deepseek-harness) [![Desktop: supported](https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE)](#安装)
+<p align="center">
+  为 Harness 提供<b>跨会话持久化、人类可直接编辑的 Markdown 记忆</b>
+</p>
+
+<p align="center">
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+    <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin"></a>
+    <a href="https://www.npmjs.com/package/dsh-memory-palace"><img src="https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&amp;labelColor=000000&amp;color=ff4b01" alt="npm"></a>
+    <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.3.0-rc.1"></a>
+    <a href="#安装"><img src="https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE" alt="Desktop: supported"></a>
+</p>
+
+<p align="center">
+  <b>建议关闭每日工作日志</b><br>
+  在重度使用场景下 日志内容过度堆积。<br>
+  现在模型能力越来越强，或许已无需完整记录每一步工作任务。<br>
+  试试让 agent 主动管理记忆吧。
+</p>
 
 ## 特性
 
@@ -19,6 +38,9 @@
 
 ## 记忆文件布局
 
+> [!NOTE]
+> 以下为默认布局，可通过配置 `userMemoryPath` / `workspaceMemoryDir` 调整；系统提示词中的路径会跟随配置同步。
+
 ```
 ~/.deepseek-harness/
 └── MEMORY.md                      # 用户级记忆（跨项目个人偏好）
@@ -29,7 +51,7 @@
 │   └── 2026-08-16.md              # 每日工作日志
 ├── .codebuddy/memory/             # 桥接 CodeBuddy 记忆（存在时，结构同 .workbuddy）
 └── .deepseek-harness/             # dsh 原生目录（读取恒在首位；无 buddy 时作为写入目标创建）
-    ├── MEMORY.md                  # 项目级约定（长期记忆，与 memory/ 同级）
+    ├── MEMORY.md                  # 项目级约定（长期记忆，与日志目录同级）
     └── memory/
         └── 2026-08-16.md          # 每日工作日志
 ```
@@ -61,7 +83,7 @@
 | 工具 | 层级 | 作用 |
 |---|---|---|
 | `memory_note` | 项目级 | 章节化写入当前项目全部目标 `MEMORY.md`（同 `memory_write` 格式；`section` 可选，默认「项目约定」；同章节去重） |
-| `memory_note_user` | 用户级 | 章节化写入 `~/.deepseek-harness/MEMORY.md`（与项目级同构；`section` 可选，默认「用户偏好」；同章节去重） |
+| `memory_note_user` | 用户级 | 章节化写入用户级 `MEMORY.md`（默认 `~/.deepseek-harness/MEMORY.md`，可配置；与项目级同构；`section` 可选，默认「用户偏好」；同章节去重） |
 | `memory_read` | 按需 | 读取记忆。`scope` 默认 `memory`（用户级 + 项目级）；可选 `project`（仅项目级，与 `memory_write` 的写侧 scope 同名）/ `today` / `yesterday` / `daily`（近三天日志）/ `all`（长期记忆 + 日志） |
 | `memory_delete` | 用户级/项目级/每日级 | 按内容删除记忆条目（两阶段确认：先预览匹配位置与内容，用户确认后再删；删除动作经 harness 原生确认弹窗硬闸门，真人点允许才真正执行） |
 | `memory_write` | 项目级/用户级 | 章节化写入：章节存在则末尾追加，不存在则新建章节（章节化格式规范） |
@@ -76,7 +98,7 @@
 
 ```bash
 dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.2
+# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.3
 ```
 
 方式二：clone 后本地安装（开发 / 修改源码场景）
@@ -120,6 +142,8 @@ dsh plugin --profile web remove dsh-memory-palace
 ## 版本历史
 
 - **1.8.8**
+    - **1.8.8-alpha.3**
+        - 🐛修复系统提示里的记忆路径硬编码的问题 [issue #11](https://github.com/lovezi0/dsh-memory-palace/issues/11)
     - **1.8.8-alpha.2**
         - 🐛修复全新项目首次写入记忆报 ENOENT 的问题 [issue #10](https://github.com/lovezi0/dsh-memory-palace/issues/10)
     - **1.8.8-alpha.1**

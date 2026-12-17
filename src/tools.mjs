@@ -30,7 +30,7 @@ export function registerTools({ ctx, getConfig, paths, state }) {
   }
 
   // 根据 level 圈定待查/待删的候选文件，每个文件带层级标签与短路径。
-  // - user：用户级 MEMORY.md（~/.deepseek-harness/MEMORY.md）
+  // - user：用户级 MEMORY.md（userMemoryPath）
   // - project：项目级 MEMORY.md（与 memory/ 同级）+ 今日每日日志
   // - daily：今日每日日志 + 最近 3 份历史每日日志（同工作区）
   async function deleteCandidates(level, cwd) {
@@ -76,7 +76,7 @@ export function registerTools({ ctx, getConfig, paths, state }) {
       name: "memory_note",
       description:
         "Save ONE durable PROJECT-LEVEL memory entry to the active workspace's MEMORY.md " +
-        "(the project's .workbuddy/memory, .codebuddy/memory, or .deepseek-harness/MEMORY.md). " +
+        "(the project's WorkBuddy/CodeBuddy memory directory when present, otherwise the configured workspace memory path). " +
         "Write ONLY when the NEXT session would go wrong without it — a lasting preference, convention, " +
         "key decision, or root-cause fix — or when the user explicitly asks you to remember it. " +
         "Do NOT log step-by-step work or one-off process (that belongs in the daily log). " +
@@ -323,7 +323,7 @@ export function registerTools({ ctx, getConfig, paths, state }) {
         "Use it when the user asks to forget / remove / delete a particular remembered fact or preference. " +
         "The 'match' is a case-insensitive substring of the entry (leading '- ' is ignored); " +
         "structural lines (headers, comments) are never deleted. " +
-        "The 'level' selects the scope: 'user' (default, cross-project ~/.deepseek-harness/MEMORY.md), " +
+        "The 'level' selects the scope: 'user' (default, cross-project user MEMORY.md), " +
         "'project' (active workspace MEMORY.md + today's daily log), or 'daily' (today + recent 3 daily logs of the workspace). " +
         "Prefer calling memory_read first to copy the exact entry text.",
       parameters: {

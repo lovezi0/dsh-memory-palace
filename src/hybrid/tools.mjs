@@ -295,7 +295,7 @@ export function registerHybridTools({ ctx, getConfig, paths, state }) {
         "REJECTED — then STOP and report the result to the user; do NOT fall back to memory_update_section or any " +
         "other tool to keep trimming. ONLY ONE write is allowed per reorganization — write your best single pass " +
         "(drafts are NOT saved, so do not rewrite the whole draft over and over). " +
-        "SOURCE: read the files directly with your own file-reading tools (workspace MEMORY.md + the memory/ " +
+        "SOURCE: read the files directly with your own file-reading tools (workspace MEMORY.md + the daily log " +
         "directory of `YYYY-MM-DD.md` logs, any dates you need). The memory_read tool is DISABLED during a " +
         "reorganization (its scope only reaches today/yesterday/the last three days) — do NOT call it. Do NOT " +
         "invent sections or conclusions absent from the original memory; logs are for cross-checking only — never " +
