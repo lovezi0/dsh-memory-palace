@@ -14,6 +14,20 @@ import { normLine } from "./text.mjs";
 const normTitle = (s) =>
   (s || "").trim().replace(/^#+\s*/, "").replace(/\s+/g, " ").toLowerCase();
 
+// 章节名扁平化：与 flattenEntry 对称的机器侧兜底。section 带换行时若原样拼进
+// `## ` 后面，换行后的 `## x` 会落盘成真实章节、条目落到假章节下，原章节只剩标题行。
+// 处理：按 \r?\n 拆行、逐行 trim 并合并空白、剥行首井号前缀、过滤空行后以空格连接为
+// 单行标题。归一化为空时返回 empty-section，调用方不得写出 `## ` 空标题。
+// 查询与写入路径共用本归一化，带换行或 `## ` 前缀的 section 才能稳定命中已有章节。
+export function flattenSection(section) {
+  const parts = String(section ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^#+\s*/, "").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  if (!parts.length) return { ok: false, reason: "empty-section" };
+  return { ok: true, text: parts.join(" ") };
+}
+
 // 章节块归一化：逐行 trim + 合空白、丢空行、转小写。整章节 stale 比对（防并发/重试错位）用。
 const normBlock = (t) =>
   (t || "")
@@ -63,7 +77,9 @@ export function parseSections(md) {
 // 未命中返回 null。供内部函数与 hybrid/tools.mjs（memory_update_section 的 stale 校验）共用。
 export function locateSection(md, section) {
   const lines = (md || "").split("\n");
-  const want = normTitle(section);
+  const flat = flattenSection(section);
+  if (!flat.ok) return null;
+  const want = normTitle(flat.text);
   if (!want) return null;
   let start = -1;
   for (let i = 0; i < lines.length; i++) {
@@ -117,7 +133,9 @@ export function appendToSectionText(md, section, entry) {
   const f = flattenEntry(entry);
   const entryLine = `- ${f.text}`;
   if (!f.text) return { ok: false, reason: "empty-entry" };
-  const loc = locateSection(md, section);
+  const flat = flattenSection(section);
+  if (!flat.ok) return flat;
+  const loc = locateSection(md, flat.text);
   if (!loc) return { ok: false, reason: "section-miss" };
   const { start, end, lines } = loc;
   let insertAt = end;
@@ -129,13 +147,15 @@ export function appendToSectionText(md, section, entry) {
 // 章节追加（upsert 语义）：存在则追加，不存在则文件尾新增章节。日志 ops 的 "append" 与
 // memory_write 工具共用——"不要强行匹配现有章节，不符合章节标题就走新增"。
 export function upsertSectionText(md, section, entry) {
+  const flat = flattenSection(section);
   const f = flattenEntry(entry);
   const r = appendToSectionText(md, section, f.text);
   // appendToSectionText 会把已扁平化的文本再走一次 flattenEntry（幂等）——此时其 flattened
   // 恒为 false，故这里必须用**本函数**的 f.lines 覆盖标记，否则多行 entry 的标记被吃掉。
   if (r.ok) return { ...r, flattened: f.lines > 1 };
-  if (r.reason === "empty-entry") return r;
-  const title = `## ${String(section ?? "").trim()}`;
+  if (r.reason === "empty-entry" || r.reason === "empty-section") return r;
+  if (!flat.ok) return flat;
+  const title = `## ${flat.text}`;
   const base = (md || "").replace(/\s+$/, "");
   const entryLine = `- ${f.text}`;
   const text = base ? `${base}\n\n${title}\n${entryLine}\n` : `${title}\n${entryLine}\n`;
@@ -145,8 +165,10 @@ export function upsertSectionText(md, section, entry) {
 // 显式新建章节（与 upsert 的区别：章节已存在时拒绝而非追加）——子 agent 日志 ops 的
 // "new_section" 专用，防止模型把该走 append 的操作误标为 new_section 造成静默混写。
 export function createSectionText(md, section, entry) {
-  if (locateSection(md, section)) return { ok: false, reason: "section-exists" };
-  return upsertSectionText(md, section, entry);
+  const flat = flattenSection(section);
+  if (!flat.ok) return flat;
+  if (locateSection(md, flat.text)) return { ok: false, reason: "section-exists" };
+  return upsertSectionText(md, flat.text, entry);
 }
 
 // 整章节精确替换（stale 防护）：oldSectionText 与当前章节全文（含标题行，归一化后）必须完全
@@ -155,7 +177,9 @@ export function createSectionText(md, section, entry) {
 export function replaceSectionText(md, section, oldSectionText, newSectionText) {
   const newText = String(newSectionText ?? "").trim();
   if (!newText) return { ok: false, reason: "empty-replacement" };
-  const loc = locateSection(md, section);
+  const flat = flattenSection(section);
+  if (!flat.ok) return flat;
+  const loc = locateSection(md, flat.text);
   if (!loc) return { ok: false, reason: "section-miss" };
   const { start, end, lines } = loc;
   const current = lines.slice(start, end).join("\n").trim();
@@ -167,7 +191,7 @@ export function replaceSectionText(md, section, oldSectionText, newSectionText) 
   // 章节标题整行吃掉（内容并入上一章节）。归一化比对（大小写/空白/`##` 前缀差异均容忍）。
   const firstLine = newText.split("\n").find((l) => l.trim())?.trim() ?? "";
   const heading = /^##\s+(.+)$/.exec(firstLine);
-  if (!heading || normTitle(heading[1]) !== normTitle(section)) {
+  if (!heading || normTitle(heading[1]) !== normTitle(flat.text)) {
     return { ok: false, reason: "heading-mismatch", actual: current };
   }
   // 保留章节末尾的分隔空行（章节与下一章节之间通常有空行，整块替换时不能吞掉，
@@ -184,7 +208,9 @@ export function replaceSectionText(md, section, oldSectionText, newSectionText) 
 export function markEntryDeletedText(md, section, entryOldText) {
   const want = normLineLoose(entryOldText);
   if (!want) return { ok: false, reason: "empty-entry" };
-  const loc = locateSection(md, section);
+  const flat = flattenSection(section);
+  if (!flat.ok) return flat;
+  const loc = locateSection(md, flat.text);
   if (!loc) return { ok: false, reason: "section-miss" };
   const { start, end, lines } = loc;
   for (let i = start + 1; i < end; i++) {
