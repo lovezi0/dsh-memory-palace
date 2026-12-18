@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, readdi
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-import { parseSections, locateSection, appendToSectionText, upsertSectionText, createSectionText, replaceSectionText, markEntryDeletedText } from "../lib/common/sections.mjs";
+import { parseSections, locateSection, flattenSection, appendToSectionText, upsertSectionText, createSectionText, replaceSectionText, markEntryDeletedText } from "../lib/common/sections.mjs";
 import { stripDeletedLines } from "../lib/common/text.mjs";
 import { createPaths } from "../lib/common/paths.mjs";
 import { runMemorySubagent } from "../lib/hybrid/subagent.mjs";
@@ -651,6 +651,63 @@ section("缺陷修复回归（v1.8.0-alpha.1）");
   assert.ok(!f1c.text.includes("## 注入标题"), "D1: 新建路径不得注入标题");
   assert.ok(f1c.text.includes("- 内容甲；注入标题"), "D1: 新建路径合并单行");
   ok("D1 append / 新建章节路径扁平化");
+
+  // D1：section 带 \n## 时必须扁平化为单行标题，不得劈出额外章节
+  const s1 = upsertSectionText(md1, "项目约定\n## 注入章节\n- 假条目", "真条目");
+  assert.equal(s1.ok, true, "D1: 多行 section 应写入成功（扁平化）");
+  assert.equal(s1.reason, "section-created");
+  assert.equal(parseSections(s1.text).sections.length, baseCount + 1, "D1: 多行 section 只应新建一个章节");
+  assert.ok(s1.text.includes("## 项目约定 注入章节 - 假条目\n- 真条目"), "D1: section 应合并为单行标题，条目挂在该章节下");
+  assert.ok(!s1.text.split("\n").includes("## 注入章节"), "D1: 注入章节不得成为真实章节");
+  assert.ok(!s1.text.split("\n").includes("## 项目约定"), "D1: 原章节不得只剩标题行");
+  const s1b = upsertSectionText(s1.text, "项目约定\n## 注入章节\n- 假条目", "第二条");
+  assert.equal(s1b.reason, "appended", "D1: 同一多行 section 再次写入应命中已有章节（幂等）");
+  assert.equal(parseSections(s1b.text).sections.length, baseCount + 1, "D1: 再次写入不得新建假章节");
+  assert.ok(locateSection(s1b.text, "项目约定\n## 注入章节\n- 假条目"), "D1: locate 应走同一归一化");
+  ok("D1 section 扁平化（\\n## 不劈章节、再次写入幂等）");
+
+  // D1：section 带 \r\n 时同样扁平化，标题行尾不得留 \r
+  const s2 = upsertSectionText(md1, "项目约定\r\n- 假条目", "真条目");
+  assert.equal(s2.ok, true, "D1: CRLF section 应写入成功（扁平化）");
+  assert.equal(parseSections(s2.text).sections.length, baseCount + 1, "D1: CRLF section 只应新建一个章节");
+  assert.ok(s2.text.includes("## 项目约定 - 假条目\n- 真条目"), "D1: CRLF section 应合并为单行标题");
+  assert.ok(!s2.text.includes("\r"), "D1: 标题行尾不得留 CR");
+  const s2b = appendToSectionText(s2.text, "项目约定\r\n- 假条目", "第二条");
+  assert.equal(s2b.ok, true, "D1: append 应以 CRLF section 命中已有章节");
+  assert.equal(parseSections(s2b.text).sections.length, baseCount + 1);
+  ok("D1 section 扁平化（\\r\\n 不劈章节）");
+
+  // D1：section 带 ## 前缀时新建不得写出畸形标题，查询路径应命中已有章节
+  const s3 = upsertSectionText(md1, "## 项目约定", "真条目");
+  assert.equal(s3.ok, true);
+  assert.ok(s3.text.includes("## 项目约定\n- 真条目"), "D1: 应剥掉 section 的 ## 前缀后新建");
+  assert.ok(!s3.text.includes("## ## 项目约定"), "D1: 不得写出双井号标题");
+  assert.ok(locateSection(md1, "## 环境必知"), "D1: locate 应容忍 ## 前缀");
+  const s3b = appendToSectionText(md1, "## 环境必知", "ddd");
+  assert.equal(s3b.ok, true, "D1: append 应以 ## 前缀命中已有章节");
+  const s3c = createSectionText(md1, "## 环境必知", "x");
+  assert.equal(s3c.ok, false);
+  assert.equal(s3c.reason, "section-exists", "D1: create 应以 ## 前缀识别已有章节");
+  const s3d = replaceSectionText(md1, "## 环境必知", "## 环境必知\n- aaa", "## 环境必知\n- bbb");
+  assert.equal(s3d.ok, true, "D1: replace 应以 ## 前缀命中已有章节");
+  const s3e = markEntryDeletedText(md1, "## 环境必知", "aaa");
+  assert.equal(s3e.reason, "marked", "D1: markEntryDeleted 应以 ## 前缀命中已有章节");
+  ok("D1 section 扁平化（## 前缀剥除、查询路径命中）");
+
+  // D1：section 归一化为空时拒绝写入，不得写出空标题
+  assert.deepEqual(flattenSection(" \n## \r\n"), { ok: false, reason: "empty-section" }, "D1: 空 section 应返回 empty-section");
+  for (const r of [
+    upsertSectionText(md1, "## ", "真条目"),
+    appendToSectionText(md1, "\n##\n", "真条目"),
+    createSectionText(md1, "  ", "真条目"),
+    replaceSectionText(md1, "## ", "## 环境必知\n- aaa", "## 环境必知\n- bbb"),
+    markEntryDeletedText(md1, "\r\n", "aaa"),
+  ]) {
+    assert.equal(r.ok, false, "D1: 空 section 应拒绝");
+    assert.equal(r.reason, "empty-section", "D1: 空 section 原因应为 empty-section");
+  }
+  assert.equal(locateSection(md1, "## "), null, "D1: 空 section 的 locate 应未命中");
+  ok("D1 空 section 拒绝（empty-section）");
 
   // D3：replace 模式校验 newText 标题行与 section 一致
   const d3md = "## 章节A\n- 旧1\n- 旧2\n";
