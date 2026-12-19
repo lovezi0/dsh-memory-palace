@@ -143,6 +143,7 @@ $DSH_HOME/profiles/<profile>/.memory-palace/logs/<session-id>/
 - **每日日志开关**：`dailyLogEnabled` 默认 true，位于设置 → 记忆 → 记忆写入。关闭只停止日志蒸馏与落盘，不影响长期记忆工具、记忆读取、已有日志投影和重整；提示词随配置分支切换。
 - **父目录按需创建（v1.8.8-alpha.2）**：记忆文件写入前统一经 `paths.ensureParent(file)` 建立父目录。全新工作区没有 `.deepseek-harness/`，早期 `memory_write` / `memory_update_section` 直接 `writeFile` 会报 ENOENT；现所有 MEMORY.md 写入入口（含用户级多级路径与重整的 cover 文件）共用同一函数，新增写入路径不再需要各自判断。
 - **提示词路径跟随配置（v1.8.8-alpha.3）**：系统提示词 `[记忆文件]` 与 `[边界]` 中的路径由 `paths.memoryDisplayPaths(cfg)` 从配置派生（未配置回落默认），工具描述（`memory_note` / `memory_delete`）与 `HYBRID_PROACTIVE` / `memory_reorganize` 描述去掉写死的默认路径，避免配置改写后提示词与实际落盘分叉。
+- **章节名扁平化（v1.8.8-alpha.4）**：`flattenSection` 将含换行、CRLF 或 `## ` 前缀的 section 归一化为单行标题（归一化为空返回 `empty-section`），查询与写入六个入口统一过该归一化，避免换行劈出额外章节、条目落入假章节或新建畸形标题。
 - **踩坑**：`node:fs` 的 `writeFile`/`mkdir` 是 callback 版，`await` 会抛 `ERR_INVALID_CALLBACK` 被 catch 吞掉导致静默不落盘——写文件一律用 `node:fs/promises`。
 
 ### 调用时序

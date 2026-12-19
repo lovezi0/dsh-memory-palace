@@ -5,15 +5,14 @@
 </p>
 
 <p align="center">
-  为 Harness 提供<b>跨会话持久化、人类可直接编辑的 Markdown 记忆</b>
+  为 DeepSeek Harness 提供<b>跨会话持久化、人类可直接编辑的 Markdown 记忆</b>
 </p>
 
 <p align="center">
-    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-    <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin"></a>
-    <a href="https://www.npmjs.com/package/dsh-memory-palace"><img src="https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&amp;labelColor=000000&amp;color=ff4b01" alt="npm"></a>
     <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.3.0-rc.1"></a>
-    <a href="#安装"><img src="https://img.shields.io/badge/Desktop-supported-success.svg?labelColor=4D6BFE" alt="Desktop: supported"></a>
+    <a href="https://www.npmjs.com/package/dsh-memory-palace"><img src="https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&amp;labelColor=000000&amp;color=ff4b01" alt="npm"></a>
+    <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin"></a>
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
 <p align="center">
@@ -41,6 +40,8 @@
 > [!NOTE]
 > 以下为默认布局，可通过配置 `userMemoryPath` / `workspaceMemoryDir` 调整；系统提示词中的路径会跟随配置同步。
 
+> 自定义指令**不放在记忆目录里**，而是 profile 私有文件：`$DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md`（与排障日志同根）。它是个人偏好而非项目事实，跟着 profile 走、可被编辑器直接修改。
+
 ```
 ~/.deepseek-harness/
 └── MEMORY.md                      # 用户级记忆（跨项目个人偏好）
@@ -56,8 +57,6 @@
         └── 2026-08-16.md          # 每日工作日志
 ```
 
-> 自定义指令**不放在记忆目录里**，而是 profile 私有文件：`$DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md`（与排障日志同根）。它是个人偏好而非项目事实，跟着 profile 走、可被编辑器直接修改。
-
 ## 工作原理
 
 **读取（每轮对话）**——两条通道并行：
@@ -68,6 +67,7 @@
 ```
 
 **写入（每轮结束）**——交给记忆子代理异步处理：
+日志文件头统一为日期标题，写入时自动补齐（历史文件不回填）。日志由子代理维护、**永不过期不删**（作为可追溯的证据层）。
 
 ```
 本轮结束 ──► 前置闸门：enabled / 计划模式 / 静默预设 / 有可用记忆目录 → 否则跳过
@@ -75,8 +75,6 @@
          ├─► 记忆子代理把本轮实质内容写成章节化条目 → 今日日志（重复/过时条目标删）
          └─► 长期记忆由主 AI 按分工指令主动维护（memory_write / memory_update_section）
 ```
-
-日志文件头统一为日期标题，写入时自动补齐（历史文件不回填）。日志由子代理维护、**永不过期不删**（作为可追溯的证据层）。
 
 **工具**——AI 在对话中按需调用：
 
@@ -92,43 +90,42 @@
 
 ## 安装
 
-### CLI 版（`web` profile）
+方式一：UI -> 插件 -> 添加插件
+- `dsh-memory-palace`
 
-方式一：直接通过 GitHub 安装（推荐，`lib/` 构建产物已随仓库分发，装即用）
-
-```bash
-dsh plugin --profile web add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile web add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.3
-```
-
-方式二：clone 后本地安装（开发 / 修改源码场景）
+方式二：直接通过 GitHub 安装（`lib/` 构建产物已随仓库分发，装即用）
 
 ```bash
-git clone https://github.com/lovezi0/dsh-memory-palace.git
-cd dsh-memory-palace
-npm install
-npm run build        # src/ → lib/（服务端递归复制 + 客户端零依赖拼接，无外部构建依赖）
-dsh plugin --profile web add .    # 装入 web profile（profile 名按你的实际配置调整）
+dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace
+# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.4
 ```
 
 方式三：通过 npm 安装（已发布到 npm registry，可走镜像加速）
 
 ```bash
 # 直接由 dsh 从 npm 拉取并装入（本机若已配镜像会自动走镜像）
-dsh plugin --profile web add dsh-memory-palace
+dsh plugin --profile <profile> add dsh-memory-palace
 
 # 或先手动用 npm 安装（显式指定镜像），再装入：
 npm install dsh-memory-palace --registry=https://registry.npmmirror.com/
-dsh plugin --profile web add dsh-memory-palace
+dsh plugin --profile <profile> add dsh-memory-palace
 ```
-### CLI 版卸载
+
+clone 后本地安装（开发 / 修改源码场景）
 
 ```bash
-dsh plugin --profile web remove dsh-memory-palace
+git clone https://github.com/lovezi0/dsh-memory-palace.git
+cd dsh-memory-palace
+npm install
+npm run build        # src/ → lib/（服务端递归复制 + 客户端零依赖拼接，无外部构建依赖）
+dsh plugin --profile <profile> add .    # 装入 web profile（profile 名按你的实际配置调整）
 ```
 
-### Desktop 版
-- npm: `dsh-memory-palace`
+### 卸载
+
+```bash
+dsh plugin --profile <profile> remove dsh-memory-palace
+```
 
 ## 配置
 *面板路径为 DSH 设置 →「记忆」*
@@ -142,6 +139,8 @@ dsh plugin --profile web remove dsh-memory-palace
 ## 版本历史
 
 - **1.8.8**
+    - **1.8.8-alpha.4**
+        - 🐛修复 section 带换行劈出额外章节的问题 [@amazon-yu](https://github.com/amazon-yu) [issue #12](https://github.com/lovezi0/dsh-memory-palace/issues/12) [PR #13](https://github.com/lovezi0/dsh-memory-palace/pull/13)
     - **1.8.8-alpha.3**
         - 🐛修复系统提示里的记忆路径硬编码的问题 [issue #11](https://github.com/lovezi0/dsh-memory-palace/issues/11)
     - **1.8.8-alpha.2**
@@ -155,11 +154,11 @@ dsh plugin --profile web remove dsh-memory-palace
         - 🐛 适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
         - 📦schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
 - **1.8.6**
-    - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) pr [#9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
+    - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) [PR #9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
     - 🐛消除跨会话写错项目目录的潜在路径风险
     - 💪记忆子代理请求补 purpose 标识，使辅助调用在协议层可识别
 - **1.8.5**
-    - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) pr [#7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
+    - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) [PR #7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
 - **1.8.4**
     - 📦 npm publish v1.8.4
     - **1.8.4-alpha.2**
