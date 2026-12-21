@@ -30,10 +30,20 @@
       const [remote, setRemote] = react.useState({ value: null, user: {}, revision: undefined, loaded: false });
       const [draft, setDraft] = react.useState(() => projectDraft({ value: null }));
       const [dirty, setDirty] = react.useState(false);
-      // 自定义指令不属于配置节：独立状态，真源是 user-commands.md。
-      // saved = 磁盘上最后一次读到/写入的内容，供「放弃」还原。
-      const [commands, setCommands] = react.useState({ path: "", text: "", saved: "" });
-      const [cmdDirty, setCmdDirty] = react.useState(false);
+      // rules 不属于配置节：独立状态，真源是用户级/项目级 rules/ 目录的 Markdown 文件。
+      // scope 切换 + 工作区选择（项目级）；列表/编辑/新建/删除均走自有 route 即时落盘。
+      const [rulesScope, setRulesScope] = react.useState("user");
+      const [rulesCwd, setRulesCwd] = react.useState("");
+      const [workspaces, setWorkspaces] = react.useState([]);
+      const [rulesList, setRulesList] = react.useState({ dir: "", rules: [] });
+      const [rulesError, setRulesError] = react.useState("");
+      // editor: null = 未编辑；{ name, text, saved, isNew } —— saved 供「放弃」还原。
+      const [ruleEditor, setRuleEditor] = react.useState(null);
+      const [ruleBusy, setRuleBusy] = react.useState(false);
+      // 旧自定义指令迁移：probe 探查可迁移性（用户级才显示按钮），migrate 手动执行。
+      const [legacyProbe, setLegacyProbe] = react.useState({ available: false });
+      const [migrateBusy, setMigrateBusy] = react.useState(false);
+      const [migrateMsg, setMigrateMsg] = react.useState("");
       const [saving, setSaving] = react.useState(false);
       const [failed, setFailed] = react.useState(false);
       const [validation, setValidation] = react.useState(null);
@@ -42,16 +52,15 @@
       // 的语义 —— 纯前端临时状态、**不持久化**：「用户打开哪张卡」是一次阅读手势，不是配置。
       const [openCards, setOpenCards] = react.useState({});
 
-      // 初始加载（从自有 route 读真实值）。自定义指令走独立 action（文件真源），与配置并行拉取。
+      // 初始加载（从自有 route 读真实值）。rules 列表按 scope/cwd 独立拉取。
       react.useEffect(() => {
         let alive = true;
         (async () => {
           try {
-            const [full, cmd] = await Promise.all([apiGetFull(), apiGetUserCommands()]);
+            const full = await apiGetFull();
             if (alive) {
               setRemote({ value: full.value, user: full.user, revision: full.revision, loaded: true });
               setDraft(projectDraft({ value: full.value }));
-              setCommands({ path: cmd.path, text: cmd.text, saved: cmd.text });
             }
           } catch (e) {
             if (alive) setRemote((r) => ({ ...r, loaded: true }));
@@ -59,6 +68,49 @@
         })();
         return () => { alive = false; };
       }, []);
+
+      // 工作区下拉数据（宿主注册表 → sessionQuery 兜底 → 空列表，UI 提示先选工作区）。
+      react.useEffect(() => {
+        let alive = true;
+        (async () => {
+          try {
+            const list = await apiRulesWorkspaces();
+            if (alive) setWorkspaces(Array.isArray(list) ? list : []);
+          } catch (e) { /* 缺席保持空列表，UI 提示先选工作区 */ }
+        })();
+        return () => { alive = false; };
+      }, []);
+
+      // rules 列表：scope/cwd 变化即重拉；project 未选工作区时不拉。
+      react.useEffect(() => {
+        let alive = true;
+        if (rulesScope === "project" && !rulesCwd.trim()) {
+          setRulesList({ dir: "", rules: [] });
+          return () => { alive = false; };
+        }
+        (async () => {
+          try {
+            const list = await apiRulesList(rulesScope, rulesScope === "project" ? rulesCwd.trim() : undefined);
+            if (alive) { setRulesList(list || { dir: "", rules: [] }); setRulesError(""); }
+          } catch (e) {
+            if (alive) setRulesError(String(e?.message ?? e));
+          }
+        })();
+        return () => { alive = false; };
+      }, [rulesScope, rulesCwd]);
+
+      // 旧自定义指令探查：用户级 scope 下探一次（按钮显隐判据）；切回用户级重探。
+      react.useEffect(() => {
+        let alive = true;
+        if (rulesScope !== "user") { setLegacyProbe({ available: false }); return () => { alive = false; }; }
+        (async () => {
+          try {
+            const p = await apiRulesMigrateProbe();
+            if (alive) setLegacyProbe(p && p.available ? p : { available: false });
+          } catch (e) { if (alive) setLegacyProbe({ available: false }); }
+        })();
+        return () => { alive = false; };
+      }, [rulesScope]);
 
       // 外部变更后校准 draft（仅未编辑时）。
       react.useEffect(() => {
@@ -101,23 +153,76 @@
         if (FIELD_NUMERIC.has(field)) setValidation((v) => (v === field ? null : v));
       }
 
-      // 自定义指令：独立于配置 draft，保存走 userCommands.update（写文件）。
-      function editCommands(text) {
-        setCommands((c) => ({ ...c, text }));
-        setCmdDirty(true);
-        setFailed(false);
+      // ---- rules 卡片操作（即时落盘，独立于配置节的保存/放弃）----
+      const rulesCwdEffective = rulesScope === "project" ? rulesCwd.trim() : undefined;
+      async function refreshRules() {
+        try {
+          const list = await apiRulesList(rulesScope, rulesCwdEffective);
+          setRulesList(list || { dir: "", rules: [] });
+          setRulesError("");
+        } catch (e) { setRulesError(String(e?.message ?? e)); }
+      }
+      async function openRule(name) {
+        setRuleBusy(true);
+        try {
+          const got = await apiRulesGet(rulesScope, rulesCwdEffective, name);
+          setRuleEditor({ name, text: got.text, saved: got.text, isNew: false });
+        } catch (e) { setRulesError(String(e?.message ?? e)); }
+        finally { setRuleBusy(false); }
+      }
+      // 新建规则：用户只填名称（不含扩展名），.md 由插件补；frontmatter 模板作为初始正文。
+      const RULE_TEMPLATE = "---\ntrigger: always_on\ndescription: \n---\n\n";
+      function newRule() {
+        setRuleEditor({ name: "", text: RULE_TEMPLATE, saved: RULE_TEMPLATE, isNew: true });
+      }
+      async function saveRule() {
+        if (!ruleEditor) return;
+        const base = ruleEditor.name.trim().replace(/\.md$/i, "");
+        if (!base || /[/\\:*?"<>|]/.test(base) || base.includes("..")) {
+          setRulesError(t("rulesBadName"));
+          return;
+        }
+        const name = base + ".md";
+        setRuleBusy(true);
+        try {
+          await apiRulesSave(rulesScope, rulesCwdEffective, name, ruleEditor.text);
+          setRuleEditor(null);
+          await refreshRules();
+        } catch (e) { setRulesError(String(e?.message ?? e)); }
+        finally { setRuleBusy(false); }
+      }
+      async function deleteRule(name) {
+        setRuleBusy(true);
+        try {
+          await apiRulesDelete(rulesScope, rulesCwdEffective, name);
+          if (ruleEditor && ruleEditor.name === name) setRuleEditor(null);
+          await refreshRules();
+        } catch (e) { setRulesError(String(e?.message ?? e)); }
+        finally { setRuleBusy(false); }
+      }
+      // 手动迁移旧自定义指令（复用装配期同一服务端函数）：成功后刷新列表 + 重探（按钮应消失）。
+      async function migrateLegacy() {
+        setMigrateBusy(true);
+        setMigrateMsg("");
+        try {
+          const r = await apiRulesMigrate();
+          if (r && (r.status === "migrated" || r.status === "kept-existing")) {
+            setMigrateMsg(r.status === "migrated" ? t("rulesMigrateDone") : t("rulesMigrateKept"));
+            await refreshRules();
+            const p = await apiRulesMigrateProbe();
+            setLegacyProbe(p && p.available ? p : { available: false });
+          } else {
+            setMigrateMsg(t("rulesMigrateNone"));
+            setLegacyProbe({ available: false });
+          }
+        } catch (e) { setRulesError(String(e?.message ?? e)); }
+        finally { setMigrateBusy(false); }
       }
 
       async function save() {
         setSaving(true);
         setFailed(false);
         try {
-          // 自定义指令先落盘：它写的是独立文件，没有 revision 冲突，失败即整体失败提示。
-          if (cmdDirty) {
-            const saved = await apiUpdateUserCommands(commands.text);
-            setCommands({ path: saved.path, text: saved.text, saved: saved.text });
-            setCmdDirty(false);
-          }
           // 整节替换（replace 语义）：空值字段省略 → 自动回退 base/schema 默认。
           const section = {};
           for (const field of Object.keys(draft)) {
@@ -154,8 +259,7 @@
       function discard() {
         setDraft(projectDraft(remote));
         setDirty(false);
-        setCommands((c) => ({ ...c, text: c.saved }));
-        setCmdDirty(false);
+        setRuleEditor((ed) => (ed ? { ...ed, text: ed.saved } : ed));
         setFailed(false);
         setValidation(null);
       }
@@ -183,7 +287,7 @@
         ]);
 
       // dirtyNow：该行自己的「未保存」判据（默认跟随整节 dirty）。
-      // 自定义指令写的是独立文件，与配置节的 dirty 不同步，故单独传。
+      // 独立落盘的内容（如规则文件）与配置节的 dirty 不同步，可单独传。
       const row = (label, hint, control, field, dirtyNow) => h("div", { style: fieldStyle }, [
         h("div", { style: headStyle }, [
           h("label", { style: labelStyle }, label),
@@ -220,6 +324,54 @@
         backgroundSize: "12px 12px",
         paddingRight: "32px"
       };
+      // dsh 原生下拉触发器：逐值对齐宿主「会话默认权限」选择器
+      // （ui-permission-presets/PermissionRow.module.css 的 .selector）——
+      // 无边框胶囊、bg-module-platform 底、radius-md 圆角、36px 高、chevron 收尾；
+      // 弹出列表用宿主原生 Menu 组件（portal + 选中勾 + 键盘导航），不是浏览器原生 select。
+      const nativeTriggerStyle = {
+        display: "inline-flex",
+        alignItems: "center",
+        gap: "12px",
+        height: "36px",
+        padding: "0 14px",
+        border: "none",
+        borderRadius: "var(--dsw-radius-md, 8px)",
+        background: "var(--dsw-alias-bg-module-platform, #f2f3f5)",
+        font: "inherit",
+        fontSize: "14px",
+        lineHeight: "22px",
+        color: "var(--dsw-alias-label-primary, #1f2329)",
+        cursor: "pointer",
+        maxWidth: "100%"
+      };
+      const triggerLabelStyle = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" };
+      // 原生下拉封装：Menu（宿主 primitives）+ 胶囊触发器。open 态本组件自管。
+      function NativeSelect({ value, items, onSelect, placeholder, disabled, flex }) {
+        const [open, setOpen] = react.useState(false);
+        const current = items.find((it) => it.id === value);
+        const label = current ? current.label : (placeholder || "");
+        return h(Menu, {
+          open,
+          items,
+          selectedId: value || undefined,
+          onSelect: (id) => { setOpen(false); onSelect(id); },
+          onClose: () => setOpen(false),
+          align: "start",
+          portal: true,
+          minWidthFromAnchor: true,
+          anchor: h("button", {
+            type: "button",
+            style: { ...nativeTriggerStyle, ...(flex ? { flex: 1, minWidth: "200px" } : {}) },
+            "aria-haspopup": "menu",
+            "aria-expanded": open,
+            disabled,
+            onClick: () => setOpen((v) => !v)
+          }, [
+            h("span", { style: triggerLabelStyle }, label),
+            h(ChevronDown, { style: { flex: "none", transform: open ? "rotate(180deg)" : "none", transition: "transform 120ms ease" } })
+          ])
+        });
+      }
       const checkboxStyle = {
         width: "18px",
         height: "18px",
@@ -450,27 +602,95 @@
               onChange: (e) => edit("silentPresets", e.target.value)
             }), "silentPresets")
         ]),
-        // 自定义指令。真源是 <profile>/.memory-palace/user-commands.md（不再进配置）；
-        // 非空时经 system prompt 追加到「记忆分工说明」之后。
-        // 它是恒定内容（改文件才变），故放 section 而非 E 投影 —— 零缓存成本。
-        card("custom", t("custom"), t("customDesc"), [
-          row(t("customLabel"),
-            commands.path ? t("customHint") + " " + t("customPath") + commands.path : t("customHint"),
+        // rules 规则管理。真源 = 用户级/项目级 rules/ 目录（跟随记忆配置派生，不进配置节）；
+        // always_on 全文 / model_decision 索引经 system prompt 注入。规则只能人写，agent 只消费。
+        card("rules", t("rules"), t("rulesDesc"), [
+          // scope 切换 + 工作区选择（项目级）——宿主原生 Menu 下拉（同「会话默认权限」）
+          h("div", { style: { display: "flex", gap: "8px", alignItems: "center", padding: "12px 0", flexWrap: "wrap" } }, [
+            h(NativeSelect, {
+              value: rulesScope,
+              items: [
+                { id: "user", label: t("rulesScopeUser") },
+                { id: "project", label: t("rulesScopeProject") }
+              ],
+              onSelect: (id) => { setRulesScope(id); setRuleEditor(null); setRulesError(""); }
+            }),
+            rulesScope === "project" ? h(NativeSelect, {
+              value: workspaces.some((w) => w.path === rulesCwd) ? rulesCwd : "",
+              placeholder: t("rulesPickWorkspace"),
+              flex: true,
+              items: workspaces.map((w) => ({ id: w.path, label: w.title })),
+              onSelect: (id) => { setRulesCwd(id); setRuleEditor(null); }
+            }) : null
+          ]),
+          // 项目级未选工作区：只提示从下拉选择，不提供手输路径。
+          rulesScope === "project" && !rulesCwd.trim()
+            ? h("p", { style: hintStyle }, t("rulesPickWorkspaceHint")) : null,
+          // 用户级：探查到旧自定义指令可迁移时显示手动迁移按钮（软链开发态自动迁移时机不可控的兜底）。
+          rulesScope === "user" && legacyProbe.available
+            ? h("div", { style: { ...toggleStyle, gap: "8px" } }, [
+                h("div", { style: { flex: 1, minWidth: 0 } }, [
+                  h("p", { style: { ...labelStyle, margin: 0 } }, t("rulesMigrateTitle")),
+                  h("p", { style: hintStyle }, t("rulesMigrateHint"))
+                ]),
+                h("button", { type: "button", style: btnAccent, disabled: migrateBusy, onClick: migrateLegacy },
+                  migrateBusy ? t("rulesMigrating") : t("rulesMigrate"))
+              ])
+            : null,
+          migrateMsg ? h("p", { style: hintStyle }, migrateMsg) : null,
+          rulesError ? h("p", { style: errStyle }, rulesError) : null,
+          // 规则列表
+          h("div", null, (rulesList.rules || []).map((r) =>
+            h("div", { key: r.name, style: { ...toggleStyle, gap: "8px" } }, [
+              h("div", { style: { flex: 1, minWidth: 0 } }, [
+                h("p", { style: { ...labelStyle, margin: 0 } }, [
+                  r.name,
+                  h("span", { style: { ...badgeStyle, marginLeft: "8px" } }, r.trigger),
+                  (r.warnings || []).length ? h("span", { style: { ...badgeStyle, marginLeft: "4px", color: "var(--dsw-alias-label-error, #d54941)" } }, t("rulesWarn")) : null
+                ]),
+                h("p", { style: hintStyle }, (r.description || t("rulesNoDesc")) + " · " + r.size + " B" + (r.truncated ? " · " + t("rulesTruncated") : "")),
+                (r.warnings || []).map((w, i) => h("p", { key: i, style: errStyle }, w))
+              ]),
+              h("button", { type: "button", style: btnPrimary, disabled: ruleBusy, onClick: () => openRule(r.name) }, t("rulesEdit")),
+              h("button", { type: "button", style: btnPrimary, disabled: ruleBusy, onClick: () => deleteRule(r.name) }, t("rulesDelete"))
+            ])
+          )),
+          (rulesList.rules || []).length === 0 ? h("p", { style: hintStyle }, t("rulesEmpty")) : null,
+          // 编辑器（新建 / 编辑）
+          ruleEditor ? h("div", { style: fieldStyle }, [
+            h("div", { style: headStyle }, [
+              h("label", { style: labelStyle }, ruleEditor.isNew ? t("rulesNew") : t("rulesEdit") + ": " + ruleEditor.name),
+              ruleEditor.text !== ruleEditor.saved ? h("span", { style: mutedBadgeStyle }, t("unsaved")) : null
+            ]),
+            ruleEditor.isNew ? h("input", {
+              type: "text",
+              value: ruleEditor.name,
+              placeholder: t("rulesNamePlaceholder"),
+              style: inputStyle,
+              onChange: (e) => setRuleEditor((ed) => ({ ...ed, name: e.target.value }))
+            }) : null,
+            ruleEditor.isNew ? h("p", { style: hintStyle }, t("rulesNameHint")) : null,
             h("textarea", {
-              value: commands.text,
-              disabled,
-              rows: 6,
-              placeholder: t("customPlaceholder"),
-              style: {
-                ...inputStyle,
-                height: "auto",
-                minHeight: "120px",
-                padding: "10px 12px",
-                lineHeight: "1.6",
-                resize: "vertical"
-              },
-              onChange: (e) => editCommands(e.target.value)
-            }), "userCommands", cmdDirty)
+              value: ruleEditor.text,
+              rows: 10,
+              style: { ...inputStyle, height: "auto", minHeight: "160px", padding: "10px 12px", lineHeight: "1.6", resize: "vertical", fontFamily: "monospace" },
+              onChange: (e) => setRuleEditor((ed) => ({ ...ed, text: e.target.value }))
+            }),
+            h("p", { style: hintStyle }, t("rulesFrontmatterHint")),
+            h("div", { style: actionsStyle }, [
+              h("button", { type: "button", style: btnAccent, disabled: ruleBusy, onClick: saveRule }, t("rulesSave")),
+              h("button", { type: "button", style: btnPrimary, disabled: ruleBusy, onClick: () => setRuleEditor(null) }, t("rulesClose"))
+            ])
+          ]) : h("div", { style: { padding: "12px 0" } }, [
+            h("button", {
+              type: "button", style: btnPrimary,
+              disabled: ruleBusy || (rulesScope === "project" && !rulesCwd.trim()),
+              onClick: newRule
+            }, t("rulesNew"))
+          ]),
+          // 注入开关（属配置节，随整节保存）。
+          // rulesBudgetChars 不进 UI（平铺键，经 profile patch 调整）；保存时原值透传防 replace 抹掉。
+          toggle(t("rulesEnabledLabel"), t("rulesEnabledHint"), "rulesEnabled")
         ]),
         card("smartSummary", t("smartSummary"), t("smartSummaryDesc"), [
           toggle(t("dailyLogEnabledLabel"), t("dailyLogEnabledHint"), "dailyLogEnabled"),
@@ -494,7 +714,7 @@
                 style: selectStyle,
                 onChange: (e) => edit("summaryModel", e.target.value)
               }, [
-                h("option", { value: "" }, "复用当前会话模型"),
+                h("option", { value: "" }, t("summaryModelReuse")),
                 ...modelOptions.map((o) => h("option", { value: o.value }, o.label))
               ]), "summaryModel")
           ])

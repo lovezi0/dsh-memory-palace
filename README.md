@@ -30,7 +30,7 @@
 - **记忆工具**：AI 可主动写入、聚合读取、按内容删除（删除需人工确认），写入自带去重。
 - **会话命令重整记忆**：手打 `/memory_reorganize`（中文可打 `/记忆重整`）触发项目记忆全量重整（沿用「超出注入预算 且 过冷却期」双门禁 + 原生确认，原文件自动整档备份）；
 - **设置页集成**：全部配置均可在 DSH 设置面板中图形化调整（按板块折叠），无需改配置文件。
-- **自定义指令**：不适合写进记忆的特殊指令写在 profile 的 `.memory-palace/user-commands.md`（设置页也能编辑），插件经系统提示词注入。
+- **规则（rules）**：约束与不变量（必须 / 禁止 / 始终）写在用户级与项目级的 `rules/` 目录（设置页「规则」卡片可管理），经系统提示词注入；支持「全文常驻」与「按需读取」两种激活方式。规则只能人写，AI 只消费。
 - **记忆注入**：长期记忆与今日日志以「会话起始快照」常驻上下文、按文件身份各只注入一次 —— 既保证每个步骤都可见，又不破坏前缀缓存、不堆积冗余快照。
 - **记忆写入**：**记忆子代理**每轮自动整理今日日志并去重（章节化、标删），**长期记忆 `MEMORY.md` 由主 AI 主动维护**，兼顾自动化与可控性。
 - **标准插件包**：经官方插件机制一键安装，无需改动 harness。
@@ -40,11 +40,12 @@
 > [!NOTE]
 > 以下为默认布局，可通过配置 `userMemoryPath` / `workspaceMemoryDir` 调整；系统提示词中的路径会跟随配置同步。
 
-> 自定义指令**不放在记忆目录里**，而是 profile 私有文件：`$DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md`（与排障日志同根）。它是个人偏好而非项目事实，跟着 profile 走、可被编辑器直接修改。
+> 规则与记忆同目录家族但职责不同：记忆记「发生过什么」，规则定「必须怎么做」。规则目录跟随上面两个路径配置派生，不单独配置；不桥接 buddy 目录。
 
 ```
 ~/.deepseek-harness/
-└── MEMORY.md                      # 用户级记忆（跨项目个人偏好）
+├── MEMORY.md                      # 用户级记忆（跨项目个人偏好）
+└── rules/                         # 用户级规则（跨项目约束，*.md 扁平一层）
 
 <项目根>/
 ├── .workbuddy/memory/             # 桥接 WorkBuddy 记忆（存在时优先写入）
@@ -53,6 +54,7 @@
 ├── .codebuddy/memory/             # 桥接 CodeBuddy 记忆（存在时，结构同 .workbuddy）
 └── .deepseek-harness/             # dsh 原生目录（读取恒在首位；无 buddy 时作为写入目标创建）
     ├── MEMORY.md                  # 项目级约定（长期记忆，与日志目录同级）
+    ├── rules/                     # 项目级规则（本项目约束，*.md 扁平一层）
     └── memory/
         └── 2026-08-16.md          # 每日工作日志
 ```
@@ -62,7 +64,7 @@
 **读取（每轮对话）**——两条通道并行：
 
 ```
-① 系统提示词（恒定）：记忆分工指令 / 自定义指令等固定内容，前缀缓存友好
+① 系统提示词（恒定）：记忆分工指令 / 规则（rules）等固定内容，前缀缓存友好
 ② 对话历史投影（易变）：用户级 + 项目级长期记忆、今日日志——按文件身份各注入一次，压缩后自动重注最新版
 ```
 
@@ -82,7 +84,7 @@
 |---|---|---|
 | `memory_note` | 项目级 | 章节化写入当前项目全部目标 `MEMORY.md`（同 `memory_write` 格式；`section` 可选，默认「项目约定」；同章节去重） |
 | `memory_note_user` | 用户级 | 章节化写入用户级 `MEMORY.md`（默认 `~/.deepseek-harness/MEMORY.md`，可配置；与项目级同构；`section` 可选，默认「用户偏好」；同章节去重） |
-| `memory_read` | 按需 | 读取记忆。`scope` 默认 `memory`（用户级 + 项目级）；可选 `project`（仅项目级，与 `memory_write` 的写侧 scope 同名）/ `today` / `yesterday` / `daily`（近三天日志）/ `all`（长期记忆 + 日志） |
+| `memory_read` | 按需 | 读取记忆。`scope` 默认 `memory`（用户级 + 项目级）；可选 `project`（仅项目级，与 `memory_write` 的写侧 scope 同名）/ `today` / `yesterday` / `daily`（近三天日志）/ `all`（长期记忆 + 日志）/ `rules`（规则全文，可配 `name` 单取——按需规则的全文读取入口） |
 | `memory_delete` | 用户级/项目级/每日级 | 按内容删除记忆条目（两阶段确认：先预览匹配位置与内容，用户确认后再删；删除动作经 harness 原生确认弹窗硬闸门，真人点允许才真正执行） |
 | `memory_write` | 项目级/用户级 | 章节化写入：章节存在则末尾追加，不存在则新建章节（章节化格式规范） |
 | `memory_update_section` | 项目级/用户级 | 整章节精确替换/单条标记删除：oldText 归一化精确匹配防 stale，失败拒绝并回显实际内容 |
@@ -97,7 +99,7 @@
 
 ```bash
 dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.8.8-alpha.4
+# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.9.0-alpha.1
 ```
 
 方式三：通过 npm 安装（已发布到 npm registry，可走镜像加速）
@@ -129,7 +131,7 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 
 ## 配置
 *面板路径为 DSH 设置 →「记忆」*
-所有配置项（核心 / 自定义指令 / 记忆写入 / 存储路径与预算 / 开发 五张卡片的字段、默认值与说明）已整理至 [CONFIG.md](./CONFIG.md)
+所有配置项（核心 / 规则 / 记忆写入 / 存储路径与预算 / 开发 五张卡片的字段、默认值与说明）已整理至 [CONFIG.md](./CONFIG.md)
 
 ## 开发
 
@@ -138,6 +140,10 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 
 ## 版本历史
 
+- **1.9.0**
+    - **1.9.0-alpha.1**
+        - 🔥新增 rules 规则系统 支持用户级+项目级
+        - 💥自定义指令整体移除，存量内容自动迁移为规则
 - **1.8.8**
     - **1.8.8-alpha.4**
         - 🐛修复 section 带换行劈出额外章节的问题 [@amazon-yu](https://github.com/amazon-yu) [issue #12](https://github.com/lovezi0/dsh-memory-palace/issues/12) [PR #13](https://github.com/lovezi0/dsh-memory-palace/pull/13)

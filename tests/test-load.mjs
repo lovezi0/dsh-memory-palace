@@ -257,73 +257,108 @@ console.log("[1c] REMOVED CONFIG FIELDS");
     "[1c] summarize:false 的旧配置不再阻断写入（总开关已废，装即写）");
 }
 
-// ---------- [1b] 自定义指令注入（section 内、位于记忆指令之后） ----------
-// v1.8.4 起真源 = <profile>/.memory-palace/user-commands.md（配置项 customInstructions 已摘除）。
-console.log("[1b] CUSTOM INSTRUCTIONS → system prompt injection");
+// ---------- [1b] rules 注入（section 内、位于记忆指令之后；v1.9.0 替代自定义指令） ----------
+console.log("[1b] RULES → system prompt injection");
 {
-  const profileDir = mkdtempSync(join(tmpdir(), "mem-uc-"));
-  const cmdDir = join(profileDir, ".memory-palace");
-  const cmdFile = join(cmdDir, "user-commands.md");
+  const userMemDir = mkdtempSync(join(tmpdir(), "mem-rules-user-"));
+  const userRules = join(userMemDir, "rules");
+  const overrides = { userMemoryPath: join(userMemDir, "MEMORY.md") };
 
-  // 文件不存在 = 无自定义指令
-  const blank = await loadPlugin({}, undefined, { profileDir });
+  // 无规则文件 → intro 恒在、不注入 [规则] 块。
+  // 判据用独占一行（"\n[规则]\n"）：intro 的 [读取] 段含「取规则」行内提及 [规则] 字样，裸 includes 会误判。
+  const hasRulesBlock = (s) => s.includes("\n[规则]\n");
+  const blank = await loadPlugin(overrides);
   const tb = blank.captured.sections[0].text();
-  assert(tb.trim().length > 0, "[1b] 无指令文件 → intro 仍返回非空");
-  assert(tb === tb.trim(), "[1b] 无指令文件 → 无多余空白");
-  assert(!tb.includes("[用户自定义指令]"), "[1b] 无指令文件 → 不注入指令段落");
+  assert(tb.trim().length > 0, "[1b] 无规则 → intro 仍返回非空");
+  assert(!hasRulesBlock(tb), "[1b] 无规则 → 不注入规则段落");
+  assert(!tb.includes("[用户自定义指令]"), "[1b] 旧自定义指令块已彻底移除");
 
-  mkdirSync(cmdDir, { recursive: true });
-  writeFileSync(cmdFile, "回答一律用中文。\n代码注释用英文。\n", "utf8");
+  mkdirSync(userRules, { recursive: true });
+  writeFileSync(join(userRules, "lang.md"), "回答一律用中文。\n代码注释用英文。\n", "utf8");
 
-  const withCustom = await loadPlugin({}, undefined, { profileDir });
-  const tc = withCustom.captured.sections[0].text();
-  assert(tc.includes("回答一律用中文。"), "[1b] 指令文件内容注入 section");
-  assert(tc.includes("[用户自定义指令]\n回答一律用中文。"),
-    "[1b] 指令前缀独占一行（多行指令不与前缀粘连）");
-  assert(tc.includes("代码注释用英文。"), "[1b] 多行指令原样保留");
+  const withRules = await loadPlugin(overrides);
+  const tc = withRules.captured.sections[0].text();
+  assert(tc.includes("回答一律用中文。"), "[1b] 规则文件内容注入 section");
+  assert(hasRulesBlock(tc), "[1b] 规则前缀独占一行");
+  assert(tc.includes("### lang.md"), "[1b] always_on 规则带文件名标题");
+  assert(tc.includes("代码注释用英文。"), "[1b] 多行规则原样保留");
   const atIntro = tc.indexOf("记忆");
-  const atCustom = tc.indexOf("回答一律用中文。");
-  assert(atIntro !== -1 && atIntro < atCustom, "[1b] 指令追加在记忆分工指令之后");
-  // 特性1 回归保护：日志必须留在 E 投影，混进 section 会让 system 前缀每轮失效。
+  const atRule = tc.indexOf("回答一律用中文。");
+  assert(atIntro !== -1 && atIntro < atRule, "[1b] 规则追加在记忆分工指令之后");
   assert(!tc.includes("# 今日工作日志"), "[1b] daily log must NOT leak into section");
+
+  // model_decision 只注索引；rulesEnabled=false 整块不注入
+  writeFileSync(join(userRules, "ondemand.md"), "---\ntrigger: model_decision\ndescription: 迁移时适用\n---\n迁移细则全文", "utf8");
+  const t2 = withRules.captured.sections[0].text();
+  assert(t2.includes("ondemand.md: 迁移时适用"), "[1b] model_decision 索引行注入");
+  assert(!t2.includes("迁移细则全文"), "[1b] model_decision 全文不注入");
+  const off = await loadPlugin({ ...overrides, rulesEnabled: false });
+  assert(!hasRulesBlock(off.captured.sections[0].text()), "[1b] rulesEnabled=false → 整块不注入");
+
+  // 项目级按会话 cwd：section text 接收 AssembleContext
+  const ws = mkdtempSync(join(tmpdir(), "mem-rules-ws-"));
+  mkdirSync(join(ws, ".deepseek-harness", "rules"), { recursive: true });
+  writeFileSync(join(ws, ".deepseek-harness", "rules", "proj.md"), "项目专属约束", "utf8");
+  const t3 = withRules.captured.sections[0].text({ agent: { session: { header: { cwd: ws } } } });
+  assert(t3.includes("项目专属约束"), "[1b] 项目级规则按会话 cwd 注入");
+  const t4 = withRules.captured.sections[0].text({ agent: { session: { header: { cwd: mkdtempSync(join(tmpdir(), "mem-other-")) } } } });
+  assert(!t4.includes("项目专属约束"), "[1b] 别的会话 cwd 不串项目规则");
 }
 
-// ---------- [1d] 自定义指令真源 = user-commands.md（旧配置键彻底失效） ----------
-console.log("[1d] USER COMMANDS FILE IS THE ONLY SOURCE");
+// ---------- [1d] 一次性迁移：user-commands.md → 用户级 rules/（保数据、不覆盖、留底） ----------
+console.log("[1d] USER-COMMANDS → RULES MIGRATION");
 {
-  const profileDir = mkdtempSync(join(tmpdir(), "mem-uc2-"));
-  // 旧 profile 里残留的配置值必须【不再】被读取（v1.8.4 破坏性变更，不做迁移）。
-  const legacy = await loadPlugin({ customInstructions: "旧的配置指令" }, undefined, { profileDir });
-  const tl = legacy.captured.sections[0].text();
-  assert(!tl.includes("旧的配置指令"), "[1d] 旧 customInstructions 配置不再生效");
-  assert(!tl.includes("[用户自定义指令]"), "[1d] 旧配置值不会被当成指令注入");
+  const { migrateUserCommands, createRules } = await import("../lib/common/rules.mjs");
+  const profileDir = mkdtempSync(join(tmpdir(), "mem-mig-"));
+  const userMemDir = mkdtempSync(join(tmpdir(), "mem-mig-user-"));
+  const cmdDir = join(profileDir, ".memory-palace");
+  mkdirSync(cmdDir, { recursive: true });
+  const cmdFile = join(cmdDir, "user-commands.md");
+  writeFileSync(cmdFile, "A 指令\nB 指令", "utf8");
+  const rules = createRules({ getConfig: () => ({ userMemoryPath: join(userMemDir, "MEMORY.md") }) });
+  const ctxMig = { get: (k) => (k === "profileContext" ? { dir: profileDir } : undefined) };
+
+  const r1 = await migrateUserCommands({ ctx: ctxMig, rules });
+  assert(r1.status === "migrated", "[1d] 非空旧文件 → 迁移成功");
+  const target = join(userMemDir, "rules", "user-commands.md");
+  assert(readFileSync(target, "utf8") === "A 指令\nB 指令", "[1d] 内容原样落用户级 rules/");
+  assert(!existsSync(cmdFile) && existsSync(cmdFile + ".migrated"), "[1d] 源文件只改名留底不删除");
+
+  // 幂等：源已不在 → no-op
+  const r2 = await migrateUserCommands({ ctx: ctxMig, rules });
+  assert(r2.status === "skipped", "[1d] 重复执行幂等（源已留底）");
+
+  // 目标已存在 → 不覆盖，只留底
+  writeFileSync(cmdFile, "新来的指令", "utf8");
+  const r3 = await migrateUserCommands({ ctx: ctxMig, rules });
+  assert(r3.status === "kept-existing", "[1d] 目标已存在 → 不覆盖");
+  assert(readFileSync(target, "utf8") === "A 指令\nB 指令", "[1d] 既有规则内容不被覆盖");
+  assert(existsSync(cmdFile + ".migrated"), "[1d] 冲突时源仍留底");
+
+  // profileContext 缺失 → 跳过不猜路径
+  const r4 = await migrateUserCommands({ ctx: { get: () => undefined }, rules });
+  assert(r4.status === "skipped" && r4.reason === "no-profile", "[1d] 无 profileContext → 跳过");
+
+  // 装配级：带旧文件的 profile 装载后自动迁移，且注入效果等价
+  const profileDir2 = mkdtempSync(join(tmpdir(), "mem-mig2-"));
+  const userMemDir2 = mkdtempSync(join(tmpdir(), "mem-mig2-user-"));
+  mkdirSync(join(profileDir2, ".memory-palace"), { recursive: true });
+  writeFileSync(join(profileDir2, ".memory-palace", "user-commands.md"), "回答一律用中文。", "utf8");
+  const loaded = await loadPlugin({ userMemoryPath: join(userMemDir2, "MEMORY.md") }, undefined, { profileDir: profileDir2 });
+  await sleep(80);
+  assert(existsSync(join(userMemDir2, "rules", "user-commands.md")), "[1d] 装配后自动迁移落盘");
+  const tm = loaded.captured.sections[0].text();
+  assert(tm.includes("\n[规则]\n") && tm.includes("回答一律用中文。"), "[1d] 迁移后注入效果与升级前等价");
+
+  // 旧配置键 customInstructions 依旧不生效（历史破坏性变更不回归）
   assert(Config({}).customInstructions === undefined, "[1d] schema 已无 customInstructions 字段");
-
-  const { createUserCommands } = await import("../lib/common/user-commands.mjs");
-  const uc = createUserCommands({ ctx: { get: () => ({ dir: profileDir }) } });
-  await uc.write("A 指令\nB 指令");
-  assert(uc.readSync() === "A 指令\nB 指令", "[1d] write → readSync 往返一致");
-  assert(uc.file().endsWith(join(".memory-palace", "user-commands.md")),
-    "[1d] 落点 = <profile>/.memory-palace/user-commands.md");
-
-  // 外部改写（编辑器保存）后按 mtime 重读
-  await sleep(20);
-  writeFileSync(uc.file(), "C 指令", "utf8");
-  assert(uc.readSync() === "C 指令", "[1d] 外部改写后按 mtime 重读");
-
-  // profileContext 缺失：读取为空、写入明确抛错（绝不猜路径）
-  const orphan = createUserCommands({ ctx: { get: () => undefined } });
-  assert(orphan.readSync() === "", "[1d] 无 profileContext → 读取为空");
-  let threw = false;
-  try { await orphan.write("x"); } catch { threw = true; }
-  assert(threw, "[1d] 无 profileContext → 写入抛错（不猜路径）");
 }
 
-// ---------- [1e] 自有 route：userCommands.get / update（设置页保存走文件，不走配置节） ----------
-console.log("[1e] /memory-palace/api USER-COMMANDS ROUTES");
+// ---------- [1e] 自有 route：rules.*（设置页管理走文件，不走配置节） ----------
+console.log("[1e] /memory-palace/api RULES ROUTES");
 {
-  const profileDir = mkdtempSync(join(tmpdir(), "mem-api-"));
-  const { captured } = await loadPlugin({}, undefined, { profileDir });
+  const userMemDir = mkdtempSync(join(tmpdir(), "mem-rapi-"));
+  const { captured } = await loadPlugin({ userMemoryPath: join(userMemDir, "MEMORY.md") });
   const route = captured.routes.find((r) => r.path === "/memory-palace/api");
   assert(!!route, "[1e] 已注册 /memory-palace/api route");
 
@@ -342,21 +377,77 @@ console.log("[1e] /memory-palace/api USER-COMMANDS ROUTES");
     return { status, json: JSON.parse(out) };
   }
 
-  const g0 = await call("userCommands.get");
-  assert(g0.json.ok === true, "[1e] get 成功");
-  assert(String(g0.json.value.path).endsWith(join(".memory-palace", "user-commands.md")),
-    "[1e] get 返回文件路径");
-  assert(g0.json.value.text === "", "[1e] 初始为空");
+  const l0 = await call("rules.list", { scope: "user" });
+  assert(l0.json.ok === true && Array.isArray(l0.json.value.rules), "[1e] list 成功");
+  assert(String(l0.json.value.dir).includes("rules"), "[1e] list 返回派生目录");
 
-  const u = await call("userCommands.update", { text: "路由写入的指令" });
-  assert(u.json.ok === true && u.json.value.text === "路由写入的指令", "[1e] update 返回写入内容");
-  assert(readFileSync(u.json.value.path, "utf8") === "路由写入的指令", "[1e] 内容已落盘到文件");
+  const s = await call("rules.save", { scope: "user", name: "api.md", text: "路由写入的规则" });
+  assert(s.json.ok === true && s.json.value.text === "路由写入的规则", "[1e] save 返回写入内容");
+  assert(readFileSync(s.json.value.path, "utf8") === "路由写入的规则", "[1e] 内容已落盘");
 
-  const g1 = await call("userCommands.get");
-  assert(g1.json.value.text === "路由写入的指令", "[1e] get 读到最新内容");
+  const g = await call("rules.get", { scope: "user", name: "api.md" });
+  assert(g.json.value.text === "路由写入的规则", "[1e] get 读到最新内容");
 
-  const bad = await call("userCommands.update", { text: 123 });
-  assert(bad.status === 400 && bad.json.ok === false, "[1e] 非字符串 text → 400");
+  const badName = await call("rules.save", { scope: "user", name: "../evil.md", text: "x" });
+  assert(badName.status === 400 && badName.json.ok === false, "[1e] 路径穿越 → 400");
+  const badScope = await call("rules.list", { scope: "project" });
+  assert(badScope.status === 400, "[1e] project 缺 cwd → 400");
+  const badText = await call("rules.save", { scope: "user", name: "x.md", text: 123 });
+  assert(badText.status === 400, "[1e] 非字符串 text → 400");
+
+  const ws = await call("rules.workspaces");
+  assert(ws.json.ok === true && Array.isArray(ws.json.value), "[1e] workspaces 双缺席 → 空列表兜底");
+
+  const d = await call("rules.delete", { scope: "user", name: "api.md" });
+  assert(d.json.ok === true && !existsSync(join(userMemDir, "rules", "api.md")), "[1e] delete 生效");
+
+  const legacy = await call("userCommands.get");
+  assert(legacy.status === 404, "[1e] 旧 userCommands.* action 已移除 → 404");
+
+  // 手动迁移 action：probe 探查 + migrate 执行（复用装配期同一函数）。
+  const probe0 = await call("rules.migrateProbe");
+  assert(probe0.json.ok === true && probe0.json.value.available === false, "[1e] 无旧文件 → probe 不可迁移");
+  const mig0 = await call("rules.migrate");
+  assert(mig0.json.ok === true && mig0.json.value.status === "skipped", "[1e] 无旧文件 → migrate skipped");
+}
+
+// ---------- [1f] 手动迁移按钮链路：probe 显隐 + migrate 落盘留底 ----------
+console.log("[1f] MANUAL MIGRATION (probe + migrate)");
+{
+  const profileDir = mkdtempSync(join(tmpdir(), "mem-manmig-"));
+  const userMemDir = mkdtempSync(join(tmpdir(), "mem-manmig-user-"));
+  mkdirSync(join(profileDir, ".memory-palace"), { recursive: true });
+  const cmdFile = join(profileDir, ".memory-palace", "user-commands.md");
+  writeFileSync(cmdFile, "旧指令内容", "utf8");
+  // 装配会触发自动迁移；为单独验证手动链路，先装载（自动迁移已落盘），再重建源文件模拟「自动迁移未跑」的开发态。
+  const { captured } = await loadPlugin({ userMemoryPath: join(userMemDir, "MEMORY.md") }, undefined, { profileDir });
+  await sleep(80);
+  const route = captured.routes.find((r) => r.path === "/memory-palace/api");
+  async function call(method, payload) {
+    const body = payload === undefined ? "{}" : JSON.stringify(payload);
+    const req = {
+      method: "POST", url: `/memory-palace/api/${method}`,
+      headers: { host: "127.0.0.1:3000", "content-type": "application/json" },
+      async *[Symbol.asyncIterator]() { yield Buffer.from(body); },
+    };
+    let out = ""; let status = 0;
+    const res = { writeHead: (s) => { status = s; }, end: (s) => { out = s; } };
+    await route.handler(req, res);
+    return { status, json: JSON.parse(out) };
+  }
+  // 重建源文件 + 清掉自动迁移产物，模拟软链开发态「旧文件仍在、规则未建」。
+  const target = join(userMemDir, "rules", "user-commands.md");
+  if (existsSync(target)) { const { unlinkSync } = await import("node:fs"); unlinkSync(target); }
+  writeFileSync(cmdFile, "旧指令内容", "utf8");
+
+  const probe = await call("rules.migrateProbe");
+  assert(probe.json.value.available === true && probe.json.value.bytes > 0, "[1f] 旧文件在 → probe 可迁移（按钮显）");
+  const mig = await call("rules.migrate");
+  assert(mig.json.value.status === "migrated", "[1f] 手动 migrate 成功");
+  assert(readFileSync(target, "utf8") === "旧指令内容", "[1f] 内容落用户级 rules/");
+  assert(!existsSync(cmdFile) && existsSync(cmdFile + ".migrated"), "[1f] 源文件留底不删");
+  const probe2 = await call("rules.migrateProbe");
+  assert(probe2.json.value.available === false, "[1f] 迁移后 probe 不可迁移（按钮隐）");
 }
 
 // ---------- 场景 G：buddy 桥接（写入目标解析） ----------

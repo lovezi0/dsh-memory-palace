@@ -14,23 +14,43 @@
 
 > **桥接规则**：`bridgeBuddyMemory` 开启时，**读取**恒含 dsh 原生目录，并叠加所有已存在的 buddy 目录（顺序 `.deepseek-harness` > `.workbuddy` > `.codebuddy`）；**写入**优先 buddy 目录，都不存在时才回退 dsh 目录。buddy 目录绝不被主动创建。
 
-## 自定义指令（设置页「记忆 → 自定义指令」卡片）
+## 规则（设置页「记忆 → 规则」卡片）
 
-**真源是一个 Markdown 文件，不是配置项**：
+**真源是用户级与项目级 `rules/` 目录下的 Markdown 文件，不是配置项**（v1.9.0 起替代自定义指令）：
 
 ```
-$DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md
+~/.deepseek-harness/rules/*.md          ← 用户级（跨项目）
+<工作区>/.deepseek-harness/rules/*.md   ← 项目级（与 MEMORY.md、memory/ 同级）
 ```
 
-| 项 | 位置 | 说明 |
-|---|---|---|
-| 自定义指令内容 | `<profile>/.memory-palace/user-commands.md` | 文件全文（trim 后）非空时，以 `[用户自定义指令]` 前缀追加到系统提示词「记忆分工说明」**之后**。对全部会话生效、改文件即刻生效（无需重启）。留空 = 不注入 |
+路径**跟随记忆配置派生**，不新增路径配置：用户级 = `userMemoryPath` 所在目录下的 `rules/`；项目级 = `workspaceMemoryDir` 的父目录下的 `rules/`。改这两个记忆配置，规则目录跟着走。**不桥接 buddy 目录**（WB/CB 有自己的 rules 机制，避免双重注入）。
 
-> **v1.8.4 破坏性变更**：配置项 `customInstructions` 已从 schema 摘除，插件**不再读取** profile `cordis.patch.yml` 里的存量值，也**不做自动迁移**——从该版本起只读写 `user-commands.md`。设置页的编辑框仍可用：读取/保存都走这个文件（保存即原子写盘）。
+| 配置项 | 设置 key | 默认值 | 说明 |
+|---|---|---|---|
+| 启用规则注入 | `rulesEnabled` | `true` | 关闭后不注入 `[规则]` 块、`memory_read(scope:'rules')` 返回空提示；规则文件仍可在设置页管理 |
+| 规则聚合预算(字符) | `rulesBudgetChars` | `48000` | **平铺键（不进设置页 UI）**，经 profile 的 `cordis.patch.yml` 在 `memory-palace` 条目 `config` 下设置。always_on 规则全文注入的合计上限（用户级+项目级）；超出时从最大文件降级为摘要指针行。≤0 回退默认值。设置页保存时原值透传，不会被抹掉 |
+
+**规则文件格式**：扁平一层 `.md` 文件（子目录忽略），可选 YAML frontmatter 两键：
+
+```markdown
+---
+trigger: model_decision       # always_on（默认）| model_decision
+description: "一句话说明何时适用"  # model_decision 必填
+---
+
+# 规则正文（必须 / 禁止 / 始终）
+```
+
+- `always_on`：全文注入系统提示词（`[规则]` 块，位于记忆分工说明之后）。
+- `model_decision`：只注入「文件名 + description」索引行，agent 用 `memory_read(scope:'rules', name:'<文件名>')` 按需读全文。
+- **缺 frontmatter 视为 `always_on`**（fail-open）；非法 trigger 降级 `always_on` 并在设置页标警告，不静默丢弃。
+- 单文件上限 **12000 字节**（硬编码），超出截断并附显式标记。
+- **规则只能人写**（设置页卡片 / 手改文件），agent 只消费；改文件即刻生效（按目录签名缓存，无需重启）。
+- 设置页卡片支持用户级/项目级切换；项目级经工作区下拉（宿主项目列表）选择，未选时提示先选工作区，不提供手输路径。
+
+> **v1.9.0 破坏性变更**：自定义指令功能整体移除（模块、`userCommands.*` API、设置卡片、`[用户自定义指令]` 块）。存量 `<profile>/.memory-palace/user-commands.md` 在升级后首次装配时**自动迁移**为用户级 `rules/user-commands.md`（注入效果等价），原文件改名 `.migrated` 留底不删除；目标已存在则不覆盖。
 >
-> **为什么走 system prompt 而非写进记忆**：它是恒定内容（改文件才变），放 system 零缓存成本；记忆正文属易变内容，走 E 投影（见 DEVELOPMENT.md「记忆注入通道」）。
->
-> **为什么从配置搬到文件**：指令属于人类可读的真源，应该和记忆一样能直接编辑、能进版本库；埋在 profile patch 里既不可发现也无法与配置解耦。文件读取按 `mtimeMs` 缓存（system prompt 每一步都会取），读到就复用，不每步读盘。
+> **为什么走 system prompt 而非写进记忆**：规则是约束与不变量（必须/禁止），记忆是事实与状态；规则内容恒定（改文件才变），放 system 零缓存成本，记忆正文属易变内容走 E 投影（见 DEVELOPMENT.md「记忆注入通道」）。
 
 ## 记忆写入（设置页「记忆 → 记忆写入」卡片）
 
@@ -62,8 +82,8 @@ $DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md
 
 | 配置项 | 设置 key | 默认值 | 说明 |
 |---|---|---|---|
-| 用户级记忆路径 | `userMemoryPath` | `~/.deepseek-harness/MEMORY.md` | 用户级记忆文件路径（支持 `~` 展开） |
-| 工作区记忆目录 | `workspaceMemoryDir` | `.deepseek-harness/memory` | 无 buddy 目录时回退的项目记忆目录。**日志永不过期不删**（证据层），v1.8.0 起无保留天数配置 |
+| 用户级记忆路径 | `userMemoryPath` | `~/.deepseek-harness/MEMORY.md` | 用户级记忆文件路径（支持 `~` 展开）。用户级 `rules/` 目录跟随其所在目录派生 |
+| 工作区记忆目录 | `workspaceMemoryDir` | `.deepseek-harness/memory` | 无 buddy 目录时回退的项目记忆目录。**日志永不过期不删**（证据层），v1.8.0 起无保留天数配置。项目级 `rules/` 目录位于其父目录下（`.deepseek-harness/rules/`） |
 | 用户级记忆字数上限 | `userBudgetChars` | `8000` | 用户级 `MEMORY.md` 经 **E 投影**注入时的长度上限（字符）；`budgetClip` 保留全部结构行 + 从尾部往前填内容行（最新优先）。⚠️ **是「每个文件各自」的上限，不是所有记忆文件合计的总量上限** |
 | 工作区级记忆字数上限 | `workspaceBudgetChars` | `6000` | **一身三职**（同一个数值同时用于三处）：① 项目级 `MEMORY.md` 的 E 投影上限；② **今日工作日志**的 E 投影上限 —— ①②各自独立截断、互不挤占；③ **项目记忆重整门禁阈值**（`size > 本值` 才允许重整）+ `memory_read` 读日志时的**每块**截断预算。⚠️ 同样是「每个文件各自」的上限：<br>**注入份数** = 用户级 1 + 项目级 MEMORY.md（dsh 原生 + dsh 旧嵌套 + 每个已存在 buddy 目录各 1，**最多 4**）+ 今日日志（dsh + 每个 buddy 目录各 1，**最多 3**）→ 实测最坏 **8 条消息 ≈ 5 万字符 = 本值的 7.1 倍**；常态（单目录）为 2 个文件 ≈ 2 倍。<br>调大它 = 同时放宽注入量与重整触发线（刻意保持一致：超出注入预算 = 该重整了） |
 

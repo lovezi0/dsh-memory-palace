@@ -1,5 +1,5 @@
-    const FIELD_NUMERIC = new Set(["userBudgetChars", "workspaceBudgetChars", "summaryTimeoutMs", "reorgCooldownDays", "subagentLogBudget", "subagentToolResultBudgetChars", "subagentTurnToolBudgetChars", "subagentTurnInputBudgetChars"]);
-    const FIELD_BOOL = new Set(["bridgeBuddyMemory", "distillDebugLog", "dailyLogEnabled"]);
+    const FIELD_NUMERIC = new Set(["userBudgetChars", "workspaceBudgetChars", "summaryTimeoutMs", "reorgCooldownDays", "subagentLogBudget", "subagentToolResultBudgetChars", "subagentTurnToolBudgetChars", "subagentTurnInputBudgetChars", "rulesBudgetChars"]);
+    const FIELD_BOOL = new Set(["bridgeBuddyMemory", "distillDebugLog", "dailyLogEnabled", "rulesEnabled"]);
 
     function projectDraft(snap) {
       const v = snap && snap.value ? snap.value : {};
@@ -20,9 +20,10 @@
         subagentLogBudget: v.subagentLogBudget != null ? String(v.subagentLogBudget) : "20000",
         subagentToolResultBudgetChars: v.subagentToolResultBudgetChars != null ? String(v.subagentToolResultBudgetChars) : "4000",
         subagentTurnToolBudgetChars: v.subagentTurnToolBudgetChars != null ? String(v.subagentTurnToolBudgetChars) : "30000",
-        subagentTurnInputBudgetChars: v.subagentTurnInputBudgetChars != null ? String(v.subagentTurnInputBudgetChars) : "60000"
-        // customInstructions 已移出配置：真源是 profile 目录下的
-        // .memory-palace/user-commands.md，走 apiGetUserCommands / apiUpdateUserCommands。
+        subagentTurnInputBudgetChars: v.subagentTurnInputBudgetChars != null ? String(v.subagentTurnInputBudgetChars) : "60000",
+        rulesEnabled: v.rulesEnabled === false ? "false" : "true",
+        rulesBudgetChars: v.rulesBudgetChars != null ? String(v.rulesBudgetChars) : "48000"
+        // 自定义指令已整体移除（v1.9.0）：rules 文件真源走 apiRules*，不进配置节。
       };
     }
 
@@ -61,27 +62,21 @@
       return { value: v.value || {}, user: v.user || {}, revision: v.revision };
     }
 
-    // 自定义指令：不再属于配置节，真源是 <profile>/.memory-palace/user-commands.md。
-    async function apiGetUserCommands() {
-      const resp = await fetch("/memory-palace/api/userCommands.get", {
+    // rules：不属于配置节，真源是用户级/项目级 rules/ 目录的 Markdown 文件。
+    async function apiRulesCall(method, payload) {
+      const resp = await fetch(`/memory-palace/api/${method}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: "{}",
+        body: JSON.stringify(payload || {}),
       });
       const parsed = await resp.json().catch(() => null);
       if (!parsed || parsed.ok !== true) throw new Error(parsed?.error?.message ?? `HTTP ${resp.status}`);
-      const v = parsed.value || {};
-      return { path: typeof v.path === "string" ? v.path : "", text: typeof v.text === "string" ? v.text : "" };
+      return parsed.value;
     }
-
-    async function apiUpdateUserCommands(text) {
-      const resp = await fetch("/memory-palace/api/userCommands.update", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
-      });
-      const parsed = await resp.json().catch(() => null);
-      if (!parsed || parsed.ok !== true) throw new Error(parsed?.error?.message ?? `HTTP ${resp.status}`);
-      const v = parsed.value || {};
-      return { path: typeof v.path === "string" ? v.path : "", text: typeof v.text === "string" ? v.text : "" };
-    }
+    const apiRulesList = (scope, cwd) => apiRulesCall("rules.list", { scope, ...(cwd ? { cwd } : {}) });
+    const apiRulesGet = (scope, cwd, name) => apiRulesCall("rules.get", { scope, ...(cwd ? { cwd } : {}), name });
+    const apiRulesSave = (scope, cwd, name, text) => apiRulesCall("rules.save", { scope, ...(cwd ? { cwd } : {}), name, text });
+    const apiRulesDelete = (scope, cwd, name) => apiRulesCall("rules.delete", { scope, ...(cwd ? { cwd } : {}), name });
+    const apiRulesWorkspaces = () => apiRulesCall("rules.workspaces");
+    const apiRulesMigrateProbe = () => apiRulesCall("rules.migrateProbe");
+    const apiRulesMigrate = () => apiRulesCall("rules.migrate");

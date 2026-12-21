@@ -14,20 +14,20 @@ dsh-memory-palace/
 │   │   ├── sections.mjs       #   章节纯函数：parse/locate/append/upsert/create/replace/markEntryDeleted（hybrid 用）
 │   │   ├── subagent-input.mjs #   子代理输入压缩、事件分段、单会话串行调度（v1.8.8）
 │   │   ├── logger.mjs         #   统一日志落盘：createLogger（profile 目录 .memory-palace/logs/<sid>/{info,debug}.log，按级别分流）
-│   │   └── user-commands.mjs  #   自定义指令真源：createUserCommands（<profile>/.memory-palace/user-commands.md，同步读 + mtime 缓存 + 原子写）
+│   │   └── rules.mjs          #   rules 规则系统（v1.9.0 替代自定义指令）：frontmatter 解析 / 目录扫描缓存 / 预算裁切 / 注入块渲染 / 原子写 / 一次性迁移
 │   ├── hybrid/                # 记忆子代理独立模块（v1.8.0 起为唯一写入路径，由 index.mjs 无条件装配）
 │   │   ├── index.mjs          #   模块入口 registerHybrid（注册工具 + 闸门，返回 runMemorySubagent）
 │   │   ├── prompts.mjs        #   HYBRID_PROACTIVE（注入 [写入分工] 块）/ SUBAGENT_SYSTEM（子代理 system prompt）
 │   │   ├── subagent.mjs       #   记忆子代理：ctx.llm.stream + tools 自建工具循环（log_read_section/log_write_ops）
 │   │   └── tools.mjs          #   memory_write / memory_update_section / memory_reorganize + pre-execute 闸门
 │   ├── tools.mjs              # 四个记忆工具（memory_note / _user 章节化写入、_read / _delete）+ pre-execute 删除确认闸门
-│   ├── api.mjs                # /memory-palace/api route（设置读写 + 自定义指令读写，HTTP trust-fence）
+│   ├── api.mjs                # /memory-palace/api route（设置读写 + rules 管理五 action + 工作区列表，HTTP trust-fence）
 │   ├── projection.mjs         # E 投影：agent/pre-step 把记忆正文/今日日志注为常驻 user 消息（可跳首步）
 │   └── client/                # 前端 client 源码（build 按序零依赖拼接为 lib/client.js 单 bundle）
 │       ├── 00-head.js         #   IIFE 头 + react / NS 初始化
 │       ├── 10-locales.js      #   zh/en 文案
 │       ├── 20-common.js       #   公共助手（fetch 封装等）
-│       ├── 30-settings-section.js  # 设置页「记忆」面板（v1.7.1 起为折叠卡片 + 自定义指令板块）
+│       ├── 30-settings-section.js  # 设置页「记忆」面板（v1.7.1 起为折叠卡片；v1.9.0 起含规则管理卡片）
 │       ├── 40-sparkle.js      #   SPARKLE_SVG 图标常量 + twinkle keyframes（设置页 nav 星标用）
 │       ├── 60-command-alias.js #  中文会话命令 /记忆重整（commandUi contribution）+ 命令失败 composer notice
 │       └── 90-tail.js         #   apply 装配 + settings.section 插槽注册
@@ -156,14 +156,22 @@ $DSH_HOME/profiles/<profile>/.memory-palace/logs/<session-id>/
 
 | 内容 | 通道 | 理由 |
 |---|---|---|
-| **恒定指令**：记忆插件 intro + 记忆分工 prompt + 用户自定义指令 | **`systemPrompt.section`**：每步同步注入 | 内容恒定 → system prompt 不抖动 → **前缀缓存永久有效**（零成本） |
+| **恒定指令**：记忆插件 intro + 记忆分工 prompt + rules 规则块 | **`systemPrompt.section`**：每步同步注入 | 内容恒定 → system prompt 不抖动 → **前缀缓存永久有效**（零成本） |
 | **易变内容**：用户级 / 项目级 `MEMORY.md`、今日工作日志 | **E 投影**（`src/projection.mjs`）：`agent/pre-step` 投影为常驻 user 消息 | 追加在历史尾部、按**文件身份**各只注一次 → 不触碰已有前缀 |
 
-自定义指令（v1.7.1 特性3；v1.8.4 起真源改为 **`<profile>/.memory-palace/user-commands.md`**，配置项 `customInstructions` 已摘除、不读存量值）拼接在**记忆分工 prompt 之后** ——
-拼接顺序即 system prompt 里的实际排布（同一 section 内完成，`order: 50` 不变）。留空或纯空白时不注入。
-读取走 `createUserCommands(...).readSync()`：同步 stat + `mtimeMs` 缓存（section 每一步都会取，文件没变就不读盘），任何异常都吞掉并返回空串——`section.text()` 抛错会毁掉整个 turn。
-写入走自有 route `userCommands.update`（原子写：同目录 tmp → rename），设置页编辑框与手改文件共用同一真源。
+rules 规则块（v1.9.0 起替代自定义指令）拼接在**记忆分工 prompt 之后** ——
+拼接顺序即 system prompt 里的实际排布（同一 section 内完成，`order: 50` 不变）。无规则或 `rulesEnabled=false` 时不注入。
+真源 = 用户级/项目级 `rules/` 目录（跟随 `userMemoryPath` / `workspaceMemoryDir` 派生，不桥接 buddy）；
+`always_on` 全文注入、`model_decision` 只注索引行（agent 经 `memory_read(scope:'rules', name)` 按需读全文）。
+读取走 `createRules(...).renderBlock()`：同步扫描 + 目录签名缓存（section 每一步都会取，文件没变就不重读），任何异常都吞掉——`section.text()` 抛错会毁掉整个 turn。
+项目级 cwd 按**会话**取（`context.agent.session.header.cwd`），不读全局 activeCwd。
+写入走自有 route `rules.save`（原子写：同目录 tmp → rename），设置页「规则」卡片与手改文件共用同一真源；**规则只能人写，agent 只消费**。
+预算：单文件 12000 字节硬上限（超出截断附标记）；always_on 聚合超 `rulesBudgetChars`（默认 48000）从最大文件降级为指针行。
 它属恒定内容，故留在 section 而非走投影 —— 与「内容是否恒定」的分流依据一致。
+
+**一次性迁移（v1.9.0 破坏性变更的保数据动作）**：装配后异步把旧 `<profile>/.memory-palace/user-commands.md` 迁为用户级 `rules/user-commands.md`（无 frontmatter → always_on，注入效果等价）；目标已存在不覆盖，源文件只改名 `.migrated` 留底不删除；`profileContext` 缺失跳过、下次装配再试。旧模块 `user-commands.mjs` 与 `userCommands.*` API 已整体删除。
+
+**工作区列表（设置页项目级下拉）**：首选宿主 `ctx.workspaceRegistry.list()`（`@deepseek-ai/dsh-workspace`，web-app bundle 挂载），缺席回落 `ctx.sessionQuery.listSessions()` 从会话 header 提取 cwd，再缺席返回空列表（UI 提示先选工作区，不提供手输路径）。两者都是**可选依赖**——route 处理时现场 `ctx.get` 取，绝不进静态 `inject`（精简组合下会导致插件整体不装配）。
 
 > ⚠️ **切勿把任何「每步可能变化」的内容放回 section** —— section 位于序列**最前**，一变就让其后整段前缀作废。
 > 实测（`testdata/session.v3.jsonl`，10 turn / 253 请求）：v1.7.0「日志走 section」形态下命中率仅 **94.53%**，

@@ -32,7 +32,7 @@ import Schema from "@deepseek-ai/schemastery";
 import { extractText, extractToolErrorText } from "./common/text.mjs";
 import { createPaths, memoryDisplayPaths } from "./common/paths.mjs";
 import { createLogger } from "./common/logger.mjs";
-import { createUserCommands } from "./common/user-commands.mjs";
+import { createRules, migrateUserCommands } from "./common/rules.mjs";
 import { planModeOf } from "./common/planmode.mjs";
 import { REORG_COMMAND_PROMPT, REORG_MESSAGE_PREFIX } from "./common/prompts.mjs";
 import { registerTools } from "./tools.mjs";
@@ -64,8 +64,13 @@ export const Config = Schema.object({
   // 但本插件注册在 host 平面（profile bundle 的 insert），各通道对**每个 agent** 都生效，preset 并不会
   // 把它摘掉——故须自行按会话判据静默，否则记忆正文仍会经 E 投影进历史（实测症状）。
   silentPresets: Schema.array(Schema.string()).default(["minimal"]).description("在这些 agent 预设下本插件整体静默（等价 enabled=false）：不注入系统提示词与投影、记忆工具对模型隐身、不写日志、不跑记忆子代理。默认 [\"minimal\"]（官方极简模式）；置空数组 = 关闭该机制。判据取会话创建头 agentPreset 与 agent-preset/selected 事件（宿主公开事实）。").volatile(),
-  userMemoryPath: Schema.string().default("~/.deepseek-harness/MEMORY.md").description("用户级记忆文件路径（支持 ~ 展开）。").volatile(),
-  workspaceMemoryDir: Schema.string().default(".deepseek-harness/memory").description("无 buddy 目录时使用的项目级每日日志目录；项目级 MEMORY.md 位于其同级（.deepseek-harness/MEMORY.md）。").volatile(),
+  userMemoryPath: Schema.string().default("~/.deepseek-harness/MEMORY.md").description("用户级记忆文件路径（支持 ~ 展开）。rules 目录跟随其所在目录派生（同级 rules/）。").volatile(),
+  workspaceMemoryDir: Schema.string().default(".deepseek-harness/memory").description("无 buddy 目录时使用的项目级每日日志目录；项目级 MEMORY.md 位于其同级（.deepseek-harness/MEMORY.md）。rules 目录同样位于其同级（.deepseek-harness/rules/）。").volatile(),
+  // ---- rules 规则系统（v1.9.0 起替代自定义指令）----
+  // 真源 = 用户级与项目级 rules/ 目录下的 Markdown 文件（路径跟随上面两个记忆配置派生，
+  // 不新增路径配置、不桥接 buddy 目录）。规则只能人写（设置页/手改文件），agent 只消费。
+  rulesEnabled: Schema.boolean().default(true).description("rules 规则注入总开关：关闭后不注入 [规则] 块、memory_read(scope:'rules') 返回空提示；设置页仍可管理规则文件。").volatile(),
+  rulesBudgetChars: Schema.number().default(48000).description("always_on 规则全文注入的聚合预算（字符，用户级+项目级合计）；超出时从最大文件降级为摘要指针行。≤0 回退默认 48000。单文件另有 12000 字节硬上限（超出截断并附标记）。").volatile(),
     // 默认值由 4000/3000 调大为 8000/6000 —— 实测项目级 MEMORY.md 8507 字符、
     // 单日日志峰值 26776 字符，旧值把它们砍掉 6 成以上。
     // ⚠️ 语义（定案：保持「每文件上限」而非改成总量封顶）：
@@ -98,9 +103,9 @@ export const Config = Schema.object({
   subagentTurnToolBudgetChars: Schema.number().default(30000).description("单段全部工具结果回喂记忆子代理的合计字符上限；超出省略普通成功结果，保留工具名、关联与状态。").volatile(),
   subagentTurnInputBudgetChars: Schema.number().default(60000).description("单段对话输入的字符上限（不含 system、工具 schema 与日志回喂）；超出按完整事件边界分段，逐段成功后推进断点。").volatile(),
   // ---- 原自定义指令配置项（customInstructions）已移除 ----
-  // 破坏性变更：自定义指令改由 <profile>/.memory-palace/user-commands.md 承载，
-  // 配置里不再有该字段，也不再读取存量值（老 profile 的旧键作为未知键透传、静默失效）。
-  // 理由：人类可读 Markdown 才是真源，指令不该埋在 profile patch 里。
+  // 破坏性变更（两轮）：v1.8.4 摘除配置字段改文件承载；v1.9.0 文件功能整体由 rules 替代
+  // （存量 user-commands.md 经一次性迁移保全）。老 profile 的旧键作为未知键透传、静默失效。
+  // 理由：人类可读 Markdown 才是真源，约束不该埋在 profile patch 里。
 });
 
 // 适配 dsh 0.2.1-alpha.1——Web 面删除 webRuntime 服务，信任权威改由 webStartup 携带
@@ -293,11 +298,24 @@ export function apply(ctx, config) {
   // 落点 `<profileDir>/.memory-palace/logs/<sessionId>/{info,debug}.log`，统一受 distillDebugLog 门控。
   // 取径与分级依据见 src/common/logger.mjs 文件头。
   const logger = createLogger({ ctx, getConfig: () => source() });
-  // 自定义指令真源 = <profile>/.memory-palace/user-commands.md（不读配置；profileContext 缺失时读取为空）。
-  const userCommands = createUserCommands({ ctx });
-  registerTools({ ctx, getConfig: () => source(), paths, state });
-  // distill 句柄已随「蒸馏项目记忆」功能移除；route 现剩设置读写 + 自定义指令读写。
-  registerApi({ ctx, getSettingsFace, userCommands });
+  // rules 真源 = 用户级/项目级 rules/ 目录（跟随记忆配置派生；不读 buddy 目录）。
+  // 警告（非法 trigger 降级等）经统一日志器落盘，受 distillDebugLog 门控。
+  const rules = createRules({
+    getConfig: () => source(),
+    onWarning: (msg) => logger.for(undefined, "rules").dbgFail(msg),
+  });
+  registerTools({ ctx, getConfig: () => source(), paths, state, rules });
+  // route 现剩设置读写 + rules 管理（list/get/save/delete/workspaces）。
+  registerApi({ ctx, getSettingsFace, rules });
+  // 一次性迁移（v1.9.0 破坏性变更的保数据动作）：旧 user-commands.md → 用户级 rules/。
+  // fire-and-forget：失败只留痕不毁装配；源文件只改名 .migrated 留底，绝不删除。
+  void migrateUserCommands({ ctx, rules }).then((r) => {
+    if (r.status === "migrated" || r.status === "kept-existing" || r.status === "failed") {
+      logger.for(undefined, "rules").info(`user-commands migration ${r.status}`, {
+        target: r.target ?? "", bytes: r.bytes ?? 0, reason: r.reason ?? "",
+      });
+    }
+  }).catch(() => {});
   // 记忆子代理模块（原 hybrid）。必须【无条件注册】——apply() 同步段执行时 settings 服务
   // 尚未挂载，此刻 source() 读的是 cordis 组合配置（未显式配置时即 schema 默认）；
   // 条件注册会在热配置变化后导致工具/子代理从未注册（实装踩坑：配置写着启用但
@@ -652,7 +670,8 @@ export function apply(ctx, config) {
         "- 必须重读：需要**当前**磁盘状态时**必须** memory_read 重读（改记忆前、据记忆作答前、用户问「现在 / 最新」时）。\n" +
         "- 不必重读：上下文里已有、且不涉时效的，不必再读——不要为「确认一下」重复调用。\n" +
         "- 取日志：scope 默认 'memory' = 用户级 + 项目级 MEMORY.md；要日志才显式传 'today' / 'daily' / 'all'。\n" +
-        "- 禁止：手动 glob/read 记忆文件；看不到的内容不要编造。";
+        "- 取规则：[规则] 块里按需规则只给了索引；任务与其描述相关时用 memory_read(scope:'rules', name:'<文件名>') 读全文后再遵循。\n" +
+        "- 禁止：手动 glob/read 记忆与规则文件；看不到的内容不要编造。";
 
       // 段三：写入分工（HYBRID_PROACTIVE，恒定混合模式——日志归子代理、MEMORY.md 归 agent）。
       // 原 plugin（记忆公民指令）/ smart（智能摘要说明）两分支已随模式一并删除。
@@ -671,16 +690,18 @@ export function apply(ctx, config) {
         : "";
       // 拼接顺序即 system prompt 实际排布：位置 → 读取 → 写入 → 边界。
       const introFull = [lead, files, read, proactive, tail].join("\n\n") + planNote;
-      // 自定义指令追加在「记忆插件 prompt + 记忆分工 prompt」之后 ——
+      // rules 追加在「记忆插件 prompt + 记忆分工 prompt」之后 ——
       // 拼接顺序即 system prompt 里的实际排布（同一 section 内完成，order 不变）。
-      // 真源是 <profile>/.memory-palace/user-commands.md（用户手改或设置页编辑）；
+      // 真源 = 用户级/项目级 rules/ 目录的 Markdown 文件（人写，agent 只消费）；
       // 内容恒定（改文件才变）→ 放 system 零缓存成本，不违反本节的分流原则。
-      // readSync 内部按 mtimeMs 缓存，文件未变时不读盘。
-      // 前缀独占一行：多行指令若与前缀同行，首行会被当成前缀的一部分、后续行看起来游离在块外。
-      const custom = userCommands.readSync().trim();
+      // 扫描内部按目录签名缓存，文件未变时不重读。项目级 cwd 按**会话**取，不读全局 activeCwd。
+      // 前缀独占一行：多行规则若与前缀同行，首行会被当成前缀的一部分、后续行看起来游离在块外。
+      const rulesBlock = cfg.rulesEnabled === false
+        ? ""
+        : rules.renderBlock(context?.agent?.session?.header?.cwd ?? null, cfg.rulesBudgetChars).trim();
       // 本 section 已无任何动态块（日志迁出 E 投影），直接返回常量指令。
-      // 返回值仍非空串（即便自定义指令为空也含 intro），避免 harness 对空 section 的处理歧义。
-      return custom ? `${introFull}\n\n[用户自定义指令]\n${custom}` : introFull;
+      // 返回值仍非空串（即便无规则也含 intro），避免 harness 对空 section 的处理歧义。
+      return rulesBlock ? `${introFull}\n\n[规则]\n${rulesBlock}` : introFull;
     },
   });
 

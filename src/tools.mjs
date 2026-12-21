@@ -12,9 +12,9 @@ import { upsertSectionText, sectionHasEntry } from "./common/sections.mjs";
 import { planModeOf } from "./common/planmode.mjs";
 
 /**
- * @param {{ ctx: object, getConfig: () => object, paths: object, state: object }} deps
+ * @param {{ ctx: object, getConfig: () => object, paths: object, state: object, rules: object }} deps
  */
-export function registerTools({ ctx, getConfig, paths, state }) {
+export function registerTools({ ctx, getConfig, paths, state, rules }) {
   const cfg = () => getConfig();
   // 从宿主 execute 第二参（ToolRunContext，defineTool 原样转发）/ pre-execute 事件载荷取
   // 发起会话 cwd——多会话并发时 activeCwd 可能是别的工作区，串台会读写错项目。
@@ -225,18 +225,24 @@ export function registerTools({ ctx, getConfig, paths, state }) {
         "'project' = this project's workspace MEMORY.md only (same naming as the write-side scope of memory_write / memory_update_section); " +
         "'today' / 'yesterday' = that single day's daily log; " +
         "'daily' = the last three days of logs (today + yesterday + the day before); " +
-        "'all' = memory + daily (large — only when the logs are genuinely needed). " +
+        "'all' = memory + daily (large — only when the logs are genuinely needed); " +
+        "'rules' = persistent rule files (user-level + this project's rules/ dirs) — use it to fetch the full text of an on-demand rule listed in the system prompt, optionally narrowed by name. " +
         "Start from the default scope and widen it only when the question is really about logs. " +
         "Use this instead of manually globbing/reading memory files. " +
         "Call it as tools.memory_read({}) or tools.memory_read({ scope: 'daily' }) — the runtime rejects undefined arguments.",
       parameters: {
         scope: {
           type: "string",
-          enum: ["memory", "project", "today", "yesterday", "daily", "all"],
+          enum: ["memory", "project", "today", "yesterday", "daily", "all", "rules"],
           description:
             "What to read. 'memory' (default) = user-level + workspace MEMORY.md (durable long-term memory; usually all you need). " +
             "'project' = workspace MEMORY.md only (same value as the write-side scope of memory_write). 'today' / 'yesterday' = that single day's log. " +
-            "'daily' = last three days of logs. 'all' = memory + daily.",
+            "'daily' = last three days of logs. 'all' = memory + daily. " +
+            "'rules' = rule files (constraints, not memories); combine with name to fetch one rule.",
+        },
+        name: {
+          type: "string",
+          description: "Only with scope='rules': a rule file name (e.g. 'migrations.md') to fetch just that rule. Omit to read all rules.",
         },
       },
       output: {
@@ -258,6 +264,18 @@ export function registerTools({ ctx, getConfig, paths, state }) {
         // 默认 scope='memory'（长期记忆）。刻意不设 'all' —— 默认全量会让 agent
         // 不加思考地把日志（实测单日可达 1.7 万字符）一起吞下，白白吃掉上下文。
         const scope = args?.scope ?? "memory";
+        // rules 独立分支：规则是约束不是记忆，不走记忆文件/日志聚合，也不受 dailyLogEnabled 影响。
+        if (scope === "rules") {
+          if (c.rulesEnabled === false) {
+            return { ok: true, message: "Rules injection is disabled in settings (rulesEnabled=false).", memory: "" };
+          }
+          const picked = rules.readAll(cwd, typeof args?.name === "string" && args.name ? args.name : undefined);
+          if (!picked.length) {
+            return { ok: true, message: `No rule files found${args?.name ? ` (name=${args.name})` : ""}.`, memory: "" };
+          }
+          const blocks = picked.map((r) => `# 规则 ${r.name}（${r.scope === "user" ? "用户级" : "项目级"}，trigger=${r.trigger}）\n${r.body.trim()}`);
+          return { ok: true, message: `Rules loaded (${picked.length}).`, memory: blocks.join("\n\n") };
+        }
         const wantUser = scope === "memory" || scope === "all";
         const wantProject = scope === "memory" || scope === "project" || scope === "all";
         // 日志按**日期**取（而非"最近 N 份文件"——跨日跳空会取偏）：today / yesterday / daily(近三天) / all

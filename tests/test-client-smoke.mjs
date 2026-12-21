@@ -42,6 +42,16 @@ function stubRequire(spec) {
     moduleCache.set(spec, react);
     return react;
   }
+  // 宿主原生下拉（v1.9.0 规则卡片）：ui-primitives 在平台 PLATFORM_MODULES 表内，
+  // 真机 require 必达；测试以 stub 代替（Menu 渲染 anchor，图标渲染占位 span）。
+  if (spec === "@deepseek-ai/dsh-client-ui-primitives/client") {
+    const primitives = {
+      Menu: (props) => ({ stub: true, args: ["span", { "data-menu-stub": true }, props.anchor] }),
+      IconChevronDownOutlineRegular: (props) => ({ stub: true, args: ["span", { "data-chevron-stub": true, ...(props || {}) }] })
+    };
+    moduleCache.set(spec, primitives);
+    return primitives;
+  }
   // @deepseek-ai/dsh-client-runtime/client 已被移除引用，未知 spec 继续走 throw
   // （顺带验证 bundle 无死引用）。
   throw new Error("unexpected require: " + spec);
@@ -268,9 +278,14 @@ for (const h of walked.headers) {
 }
 
 const REQUIRED_KEYS = [
-  "core", "coreDesc", "custom", "customDesc", "smartSummary", "smartSummaryDesc",
+  "core", "coreDesc", "rules", "rulesDesc", "smartSummary", "smartSummaryDesc",
   "storage", "storageDesc", "dev", "devDesc", "expand", "collapse",
-  "customLabel", "customHint", "customPlaceholder"
+  "rulesScopeUser", "rulesScopeProject", "rulesPickWorkspace", "rulesPickWorkspaceHint",
+  "rulesEmpty", "rulesEdit", "rulesDelete", "rulesNew", "rulesSave", "rulesClose",
+  "rulesBadName", "rulesNamePlaceholder", "rulesNameHint", "rulesFrontmatterHint",
+  "rulesMigrateTitle", "rulesMigrateHint", "rulesMigrate", "rulesMigrating",
+  "rulesMigrateDone", "rulesMigrateKept", "rulesMigrateNone",
+  "rulesEnabledLabel", "rulesEnabledHint", "summaryModelReuse"
 ];
 if (!localeDict) throw new Error("FAIL: locale dict not captured");
 for (const k of REQUIRED_KEYS) {
@@ -281,6 +296,14 @@ const zhKeys = Object.keys(localeDict.zh).sort().join(",");
 const enKeys = Object.keys(localeDict.en).sort().join(",");
 if (zhKeys !== enKeys) throw new Error("FAIL: zh/en locale key sets differ");
 console.log("locale keys:", Object.keys(localeDict.zh).length, "| zh ≡ en");
+
+// ---- 英文文案不得残留中文（CJK 统一表意文字）----
+// 英文环境下插件 UI 必须全英文；硬编码中文或 en 值混入中文都在此拦截。
+const CJK = /[一-鿿]/;
+for (const [k, v] of Object.entries(localeDict.en)) {
+  if (typeof v === "string" && CJK.test(v)) throw new Error(`FAIL: en locale value contains Chinese: ${k} = ${v}`);
+}
+console.log("en locale values free of Chinese = OK");
 
 // ---- / 以下配置项已整体移除，客户端不得再出现其字面量 ----
 // ⚠️ 不走渲染断言：相关控件已删除，改为源码级负向断言，防止后续误把已删字段接回客户端
@@ -295,6 +318,11 @@ const REMOVED_KEY_PATTERNS = [
   [/summaryMaxTokens/, "summaryMaxTokens"],
   [/feedbackEnabled/, "feedbackEnabled"],
   [/projectMaxTokens/, "projectMaxTokens"],
+  // v1.9.0：自定义指令整体移除（rules 替代），客户端不得残留其 API/文案字面量。
+  [/userCommands/, "userCommands"],
+  [/customLabel|customHint|customPlaceholder|customDesc/, "custom* locale keys"],
+  // rulesBudgetChars 不进 UI（平铺键经 profile patch 调）：文案键不得残留。
+  [/rulesBudgetLabel|rulesBudgetHint/, "rulesBudget* locale keys"],
 ];
 for (const [re, name] of REMOVED_KEY_PATTERNS) {
   if (re.test(src)) throw new Error(`FAIL: client source must not reference removed config key "${name}" (v1.8.0 / v1.8.1)`);

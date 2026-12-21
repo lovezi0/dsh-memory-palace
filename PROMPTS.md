@@ -31,23 +31,24 @@
 
 ## 二、系统提示词注入（基础说明 + 记忆分工）
 
-真源：`src/index.mjs` 的 `systemPrompt.section.text()` 闭包。返回内容为五个块按序以空行拼接：**总述 → `[记忆文件]` → `[读取]` → `[写入分工]`（`HYBRID_PROACTIVE`，来自 `src/hybrid/prompts.mjs`） → `[边界]`**，其后追加 plan 提示与 **自定义指令（v1.7.1）**（**v1.7.1 起已无任何动态块**）。
+真源：`src/index.mjs` 的 `systemPrompt.section.text()` 闭包。返回内容为五个块按序以空行拼接：**总述 → `[记忆文件]` → `[读取]` → `[写入分工]`（`HYBRID_PROACTIVE`，来自 `src/hybrid/prompts.mjs`） → `[边界]`**，其后追加 plan 提示与 **rules 规则块（v1.9.0 起替代自定义指令）**（**v1.7.1 起已无任何动态块**）。
 
-> **section 不含任何易变内容。** 用户级/项目级 `MEMORY.md` 与**今日工作日志**均经 E 投影（`src/projection.mjs`）注入为常驻 user 消息（每个 step 可见），见 §2.7。section 只含「常量指令（五块 + plan 提示 + 用户自定义指令）」。分流依据是**内容是否恒定**：恒定 → 留 section（system prompt 位于序列最前，内容恒定才不毁前缀缓存）；易变 → 走投影追加到历史尾部、按**文件身份**各只注一次。
+> **section 不含任何易变内容。** 用户级/项目级 `MEMORY.md` 与**今日工作日志**均经 E 投影（`src/projection.mjs`）注入为常驻 user 消息（每个 step 可见），见 §2.7。section 只含「常量指令（五块 + plan 提示 + `[规则]`）」。分流依据是**内容是否恒定**：恒定 → 留 section（system prompt 位于序列最前，内容恒定才不毁前缀缓存）；易变 → 走投影追加到历史尾部、按**文件身份**各只注一次。
 
 ### 2.1 记忆总述与 `[记忆文件]`（两种形态，按是否桥接 buddy 目录切换）
 - **总述**（一句）：记忆真源是 Markdown 文件而非数据库，分三层、读写权限不同。
 - **`[记忆文件]`** 四条，每条自带权限：用户级 MEMORY.md / 项目级 MEMORY.md **可写**（`memory_note_user` / `memory_note`，或 `memory_write` / `memory_update_section` 的对应 `scope`）；每日日志由记忆子代理每轮自动维护，agent **只读**——不写、不改文件头、不重排；**章节**一条要求按语义自选章节名、别都塞默认章节，并说明 `memory_note` 系列省略 `section` 时的默认落点（「项目约定」/「用户偏好」）。
 - **两形态差异只在路径与桥接说明**：已桥接（`paths.buddyDirs().length > 0`）→ 用户级路径按配置输出，项目级只给角色名，附「当前项目已存在 WorkBuddy/CodeBuddy 记忆目录…不再单独创建 `<workspaceMemoryDir>`/」；未桥接 → 三条分别带 `<userMemoryPath>` / `<dirname(workspaceMemoryDir)>/MEMORY.md`（项目根下）/ `<workspaceMemoryDir>/YYYY-MM-DD.md`（项目根下）。路径由 `memoryDisplayPaths(cfg)` 从当前配置派生（未配置回落默认 `~/.deepseek-harness/MEMORY.md` / `.deepseek-harness/memory`），与 `[边界]` 举例保持同步。
 
-### 2.2 `[读取]`（五条标签式，语义逐字保留）
+### 2.2 `[读取]`（六条标签式，语义逐字保留）
 
 每条 `标签：内容`，与 `[记忆文件]` 同构：
 - `快照`：上下文里的记忆是**会话起始快照**，不随记忆文件之后的更新刷新。
 - `必须重读`：需要**当前**磁盘状态时**必须** `memory_read` 重读（改记忆前、据记忆作答前、用户问「现在 / 最新」时）。
 - `不必重读`：上下文里已有、且不涉时效的，不必再读——不要为"确认一下"重复调用。
 - `取日志`：`scope` 默认 `'memory'` = 用户级 + 项目级 MEMORY.md；要日志才显式传 `today` / `daily` / `all`。
-- `禁止`：手动 glob/read 记忆文件；看不到的内容不要编造。
+- `取规则`（v1.9.0 新增）：`[规则]` 块里按需规则只给了索引；任务与其描述相关时用 `memory_read(scope:'rules', name:'<文件名>')` 读全文后再遵循。
+- `禁止`：手动 glob/read 记忆与规则文件；看不到的内容不要编造。
 
 > **两条纪律**：① 顺序刻意——快照先于指令、"必须"先于"不必"，负向祈使在模型侧更"粘"，不能让它压过正向；② **重构只改排版、不动语义**——工具名（`memory_read`）、条件、分支、举例必须逐字保留。曾有一次把「必须 `memory_read` 重读」压成「必须重读」、并删掉三个分支，属事故级改动。
 
@@ -70,17 +71,22 @@
 
 > 判定走 `planModeOf(state, context.agent.session)`（`common/planmode.mjs`）：宿主 plan 模式是**会话级**状态（`session.append('plan/mode')`），故按会话判定——别的会话进 plan 不得往本会话 prompt 里塞这条提示。
 
-### 2.6 自定义指令 `[用户自定义指令]`（v1.7.1 特性3；v1.8.4 真源迁移）
+### 2.6 rules 规则块 `[规则]`（v1.9.0 起替代自定义指令；破坏性变更）
 
-真源：**`$DSH_HOME/profiles/<profile>/.memory-palace/user-commands.md`**（`src/common/user-commands.mjs`）。配置项 `customInstructions` 已摘除——不读、不迁移，存量 profile 里的旧值静默失效。设置页「自定义指令」板块仍可编辑，读写走的都是这个文件。
-文件全文 **非空**（trim 后）时，追加在「五块 + plan 提示」之后：**`[用户自定义指令]` 独占一行**，其下是文件原文（原样保留，不重排、不加缩进）—— 即 system prompt 里呈现为「总述 → `[记忆文件]` → `[读取]` → `[写入分工]` → `[边界]` →（plan 模式下）`[plan 模式]` → **[用户自定义指令]** → 指令原文」的顺序。前缀与 `[plan 模式]` 同风格，便于模型识别段落来源。
+真源：**用户级与项目级 `rules/` 目录下的 Markdown 文件**（`src/common/rules.mjs`）。路径完全跟随记忆配置派生：用户级 = `dirname(userMemoryPath)/rules/`（默认 `~/.deepseek-harness/rules/`），项目级 = `<cwd>/dirname(workspaceMemoryDir)/rules/`（默认 `<cwd>/.deepseek-harness/rules/`）。不桥接 buddy 目录。旧 `<profile>/.memory-palace/user-commands.md` 经一次性迁移成为用户级 `rules/user-commands.md`（原文件改名 `.migrated` 留底）。
 
-- **前缀独占一行**：早期实现把首行拼在前缀同一行（`[用户自定义指令] 第一行`），多行指令的后几行会看起来游离在块外、与其它 `[标签]\n- 条目` 块排版不一致。
+**规则只能人写**（设置页「规则」卡片 / 手改文件），agent 只消费。frontmatter 极简两键：`trigger`（`always_on` 默认 / `model_decision`）+ `description`；缺 frontmatter fail-open 视为 `always_on`，非法 trigger 降级 `always_on` + 警告，不静默丢弃。
 
+注入形态（`rules.renderBlock()`，追加在「五块 + plan 提示」之后，**`[规则]` 独占一行**）：
+- `always_on`：全文注入（`### <文件名>` + 正文），用户级在前、项目级在后，级内文件名字典序。
+- `model_decision`：只注入「`- <文件名>: <description>`」索引行 + 按需读取指引；agent 用 `memory_read(scope:'rules', name:'<文件名>')` 取全文。
+- 预算：单文件 12000 字节硬上限（超出截断附显式标记）；always_on 聚合超 `rulesBudgetChars`（默认 48000 字符）时从最大文件降级为指针行。
+- `rulesEnabled=false` → 整块不注入；无规则 → 不输出 `[规则]` 块，`text()` 原样返回 `introFull`。
+
+- **前缀独占一行**：与旧自定义指令块同纪律，多行规则不得拼在前缀同一行。
 - 它是**恒定内容**（改文件才变），故留在 section 而非走投影 —— 与分流依据一致，零缓存成本。
-- 留空或纯空白 → 不注入，`text()` 原样返回 `introFull`（不留空段、不留空白）。
-- 读取按 `mtimeMs` 缓存（section 每步调用）；读盘异常吞掉返空串，绝不抛错毁 turn。
-- 对全部会话生效；不进 E 投影、不参与投影身份去重。
+- 扫描按目录签名（各文件 mtime/size）缓存（section 每步调用）；读盘异常吞掉，绝不抛错毁 turn。
+- 用户级对全部会话生效；项目级按**会话** cwd 解析（`context.agent.session.header.cwd`），不读全局 activeCwd。不进 E 投影、不参与投影身份去重。
 
 ### 2.7 记忆正文投影（非 prompt，但决定模型可见内容）
 

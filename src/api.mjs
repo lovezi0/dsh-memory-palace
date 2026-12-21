@@ -1,10 +1,11 @@
-// memory-palace 自有同源 route（/memory-palace/api）：设置读写（真保存）+ 自定义指令读写。
-// 经 registerApi 注入 ctx/设置面/userCommands；在 index.mjs 装配时调用一次。
+// memory-palace 自有同源 route（/memory-palace/api）：设置读写（真保存）+ rules 规则管理。
+// 经 registerApi 注入 ctx/设置面/rules；在 index.mjs 装配时调用一次。
 // 机制：client 直接 fetch 本 route，handler 内走服务端 settings.replace → settings-file 持久化，
 // 绕开 settingsScope（非 loopback 下 set() no-op）与 apiproxy allowlist 两层限制（参考 dsh-better-sidebar）。
-// distill.project / distill.project.preview 两个 action 已随「蒸馏项目记忆」功能移除。
-// userCommands.* 走文件而不是配置：真源 = <profile>/.memory-palace/user-commands.md
-// （旧配置项 customInstructions 已摘除，本 route 不再读写它）。
+// rules.* 走文件而不是配置：真源 = 用户级/项目级 rules/ 目录（跟随记忆配置派生）。
+// 旧 userCommands.* action 已随自定义指令功能移除（v1.9.0 破坏性变更，存量内容经一次性迁移保全）。
+import { probeLegacyCommands, migrateUserCommands } from "./common/rules.mjs";
+
 const API_MAX_BODY_BYTES = 1 << 20;
 
 function apiHeader(headers, name) {
@@ -113,10 +114,48 @@ export function applyDebugLogLinkage(section) {
   return section;
 }
 
+// rules action 公共入参校验：scope 二选一；project 必须显式 cwd（绝不回落 activeCwd）。
+function rulesScopeArgs(payload) {
+  const scope = payload?.scope === "project" ? "project" : payload?.scope === "user" ? "user" : null;
+  if (!scope) {
+    throw Object.assign(new Error("scope must be 'user' or 'project'"), { code: "bad-request", status: 400 });
+  }
+  const cwd = typeof payload?.cwd === "string" && payload.cwd.trim() ? payload.cwd.trim() : null;
+  if (scope === "project" && !cwd) {
+    throw Object.assign(new Error("project scope requires an explicit cwd"), { code: "bad-request", status: 400 });
+  }
+  return { scope, cwd };
+}
+
+// 工作区列表（设置页项目级下拉）：首选宿主 workspaceRegistry（web-app bundle 挂载），
+// 缺席回落 sessionQuery 从会话 header 提取 cwd，再缺席返回空列表（UI 留手输兜底）。
+// 两者都是**可选依赖**：现场 ctx.get 取，绝不进静态 inject（精简组合下会导致插件整体不装配）。
+async function rulesWorkspaces(ctx) {
+  const registry = typeof ctx?.get === "function" ? ctx.get("workspaceRegistry") : undefined;
+  if (registry && typeof registry.list === "function") {
+    try {
+      return registry.list().map((w) => ({ path: w.path, title: w.title || w.path }));
+    } catch { /* 注册表故障不毁 route，走兜底 */ }
+  }
+  const query = typeof ctx?.get === "function" ? ctx.get("sessionQuery") : undefined;
+  if (query && typeof query.listSessions === "function") {
+    try {
+      const records = await query.listSessions();
+      const seen = new Map();
+      for (const r of records) {
+        const cwd = r?.header?.cwd;
+        if (typeof cwd === "string" && cwd && !seen.has(cwd)) seen.set(cwd, { path: cwd, title: cwd });
+      }
+      return [...seen.values()];
+    } catch { /* 同上 */ }
+  }
+  return [];
+}
+
 /**
- * @param {{ ctx: object, getSettingsFace: () => object | null, userCommands: object }} deps
+ * @param {{ ctx: object, getSettingsFace: () => object | null, rules: object }} deps
  */
-export function registerApi({ ctx, getSettingsFace, userCommands }) {
+export function registerApi({ ctx, getSettingsFace, rules }) {
   ctx.effect(
     () =>
       ctx.webServer.register({
@@ -163,17 +202,41 @@ export function registerApi({ ctx, getSettingsFace, userCommands }) {
               apiWriteOk(res, await face.replace(section, expectedRevision));
               return;
             }
-            // 自定义指令：真源是 profile 目录下的 Markdown 文件，不经过配置节。
-            if (method === "userCommands.get") {
-              apiWriteOk(res, { path: userCommands.file(), text: await userCommands.read() });
+            // rules：真源是用户级/项目级 rules/ 目录的 Markdown 文件，不经过配置节。
+            if (method === "rules.list") {
+              const { scope, cwd } = rulesScopeArgs(payload);
+              apiWriteOk(res, rules.list(scope, cwd));
               return;
             }
-            if (method === "userCommands.update") {
-              const text = payload?.text;
-              if (typeof text !== "string") {
+            if (method === "rules.get") {
+              const { scope, cwd } = rulesScopeArgs(payload);
+              apiWriteOk(res, await rules.read(scope, cwd, payload?.name));
+              return;
+            }
+            if (method === "rules.save") {
+              const { scope, cwd } = rulesScopeArgs(payload);
+              if (typeof payload?.text !== "string") {
                 throw Object.assign(new Error("text must be a string"), { code: "bad-request", status: 400 });
               }
-              apiWriteOk(res, await userCommands.write(text));
+              apiWriteOk(res, await rules.save(scope, cwd, payload?.name, payload.text));
+              return;
+            }
+            if (method === "rules.delete") {
+              const { scope, cwd } = rulesScopeArgs(payload);
+              apiWriteOk(res, await rules.remove(scope, cwd, payload?.name));
+              return;
+            }
+            if (method === "rules.workspaces") {
+              apiWriteOk(res, await rulesWorkspaces(ctx));
+              return;
+            }
+            // 旧自定义指令迁移：probe 探查可迁移性（按钮显隐），migrate 手动执行（复用装配期同一函数）。
+            if (method === "rules.migrateProbe") {
+              apiWriteOk(res, probeLegacyCommands({ ctx }));
+              return;
+            }
+            if (method === "rules.migrate") {
+              apiWriteOk(res, await migrateUserCommands({ ctx, rules }));
               return;
             }
             apiWriteError(res, Object.assign(new Error(`unknown memory-palace API method "${method}"`), { code: "not-found", status: 404 }));
