@@ -398,6 +398,43 @@ console.log("[1e] /memory-palace/api RULES ROUTES");
   const ws = await call("rules.workspaces");
   assert(ws.json.ok === true && Array.isArray(ws.json.value), "[1e] workspaces 双缺席 → 空列表兜底");
 
+  // [1e-2] rulesWorkspaces 的 registry 读取路径：0.4 新形状（Workspace 无 path，主目录经
+  // environments.mainDirectory(defaultEnvironmentId) 取）/ 旧宿主 w.path / 单条环境缺失容错 /
+  // 注册表异常回落 sessionQuery。直接调 lib 导出函数，避免依赖 cordis 服务名解析细节。
+  {
+    const { rulesWorkspaces } = await import("../lib/api.mjs");
+    // 0.4 新形状：无 path，environments.mainDirectory 给主目录
+    const ws04 = await rulesWorkspaces({
+      get: (n) => n === "workspaceRegistry"
+        ? { list: () => [{ id: "w1", title: "proj", defaultEnvironmentId: "env1" }], environments: { mainDirectory: (id) => id === "env1" ? "D:/work/proj" : "" } }
+        : undefined,
+    });
+    assert(ws04.length === 1 && ws04[0].path === "D:/work/proj" && ws04[0].title === "proj", "[1e-2] 0.4 Workspace（无 path）→ environments.mainDirectory 取主目录");
+    // 旧宿主：w.path 优先，不调用 environments
+    const wsOld = await rulesWorkspaces({
+      get: (n) => n === "workspaceRegistry"
+        ? { list: () => [{ id: "w1", path: "D:/legacy", title: "old" }], environments: { mainDirectory: () => { throw new Error("should not call"); } } }
+        : undefined,
+    });
+    assert(wsOld.length === 1 && wsOld[0].path === "D:/legacy" && wsOld[0].title === "old", "[1e-2] 旧宿主 w.path 优先");
+    // 单条环境缺失（mainDirectory 抛错）不毁整个列表；无 path 的条目被丢弃
+    const wsPartial = await rulesWorkspaces({
+      get: (n) => n === "workspaceRegistry"
+        ? { list: () => [{ id: "w1", title: "a", defaultEnvironmentId: "env1" }, { id: "w2", title: "b", defaultEnvironmentId: "missing" }], environments: { mainDirectory: (id) => { if (id === "env1") return "D:/work/a"; throw new Error("unknown env"); } } }
+        : undefined,
+    });
+    assert(wsPartial.length === 1 && wsPartial[0].path === "D:/work/a", "[1e-2] 单条环境缺失不毁列表");
+    // 注册表故障 / 空列表 → 回落 sessionQuery（从会话 header.cwd 去重提取）
+    const wsFallback = await rulesWorkspaces({
+      get: (n) => n === "workspaceRegistry"
+        ? { list: () => { throw new Error("registry broken"); } }
+        : n === "sessionQuery"
+          ? { listSessions: async () => [{ header: { cwd: "D:/p1" } }, { header: { cwd: "D:/p1" } }, { header: { cwd: "D:/p2" } }] }
+          : undefined,
+    });
+    assert(wsFallback.length === 2 && wsFallback[0].path === "D:/p1" && wsFallback[1].path === "D:/p2", "[1e-2] registry 故障回落 sessionQuery");
+  }
+
   const d = await call("rules.delete", { scope: "user", name: "api.md" });
   assert(d.json.ok === true && !existsSync(join(userMemDir, "rules", "api.md")), "[1e] delete 生效");
 

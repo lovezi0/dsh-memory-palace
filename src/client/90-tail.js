@@ -36,6 +36,8 @@
     exports.apply = apply;
     // remote 提供默认模型；remote.session 走旧版模型目录回退。remote.models 是可选服务，
     // 不列入 inject（旧宿主无此服务会永久 pending），由 fetchModelOptions 经 ctx.get 探测。
+    // 键名保留点号：0.3 线及更早的 cordis 只认 remote.session；0.4 起 cordis 会把服务键中的
+    // 点号静默归一化为冒号（remote.session → remote:session），故点号同时兼容两代宿主。
     exports.inject = ["slots", "locale", "remote", "remote.session"];
     // 模型目录解析以内部符号暴露，供测试直接验证「新服务优先、旧服务回退」两路。
     exports.__fetchModelOptions = fetchModelOptions;

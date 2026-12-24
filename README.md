@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-    <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.3.0--rc.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.3.0-rc.1"></a>
+    <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--alpha.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.4.0-alpha.1"></a>
     <a href="https://www.npmjs.com/package/dsh-memory-palace"><img src="https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&amp;labelColor=000000&amp;color=ff4b01" alt="npm"></a>
     <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -99,7 +99,7 @@
 
 ```bash
 dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.9.0-alpha.1
+# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.9.0-alpha.2
 ```
 
 方式三：通过 npm 安装（已发布到 npm registry，可走镜像加速）
@@ -141,6 +141,8 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 ## 版本历史
 
 - **1.9.0**
+    - **1.9.0-alpha.2**
+        - 💪适配 DeepSeek Harness 0.4.0-alpha.1
     - **1.9.0-alpha.1**
         - 🔥新增 rules 规则系统 支持用户级+项目级
         - 💥自定义指令整体移除，存量内容自动迁移为规则
@@ -157,7 +159,7 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 - **1.8.7**
     - 📦npm publish v1.8.7
     - **1.8.7-alpha.1**
-        - 🐛 适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
+        - 🐛适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
         - 📦schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
 - **1.8.6**
     - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) [PR #9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
@@ -166,7 +168,7 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 - **1.8.5**
     - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) [PR #7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
 - **1.8.4**
-    - 📦 npm publish v1.8.4
+    - 📦npm publish v1.8.4
     - **1.8.4-alpha.2**
         - 🐛用户自定义指令前缀多行指令粘连修复
         - 💥移除插件用户记忆过时工具
@@ -182,8 +184,8 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 - **1.8.2**
     - 💪内置prompt剪枝优化
 - **1.8.1**
-    - 📦 更改插件兼容性定义为 engines.dsh
-    - 📦 npm publish v1.8.1
+    - 📦更改插件兼容性定义为 engines.dsh
+    - 📦npm publish v1.8.1
     - **1.8.1-alpha.4**
         - 💪跟随官方移除 webRuntime 更改为 webStartup
         - 💪适配deepseek harness 0.2.1-alpha.1
@@ -198,8 +200,8 @@ dsh plugin --profile <profile> remove dsh-memory-palace
         - 💥配置项 summaryMaxTokens / feedbackEnabled 删除，旧值静默失效
         - 💪优化 session header 记忆按钮样式
 - **1.8.0**
-    - dsh peer [0.1.7 ... 0.2.0]
-    - npm publish
+    - 📦dsh peer [0.1.7 ... 0.2.0]
+    - 📦npm publish
     - **1.8.0-alpha.4**
         - 💥移除 stderr log 输出
         - 💪新增不同 profiles 场景下 log文件 *详情见 [DEVELOPMENT.md](./DEVELOPMENT.md#日志落盘)*

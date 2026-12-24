@@ -1,7 +1,8 @@
     // 模型枚举读部署级模型目录。该能力现由 remote.models.catalog() 提供；
     // 更早的宿主只有 remote.session.modelCatalog()，故两路探测后回退。
     // remote.models 是独立 cordis 服务且旧宿主没有，不写进 inject（否则旧宿主永久 pending），
-    // 改用 ctx.get 运行时探测。两路响应都按 { ok, value } 包裹，value.groups[].models[].id/name 同形。
+    // 改用 ctx.get 运行时探测。键名保留点号：0.4 起 cordis 会把服务键点号归一化为冒号，
+    // 点号在两代宿主都可用。两路响应都按 { ok, value } 包裹，value.groups[].models[].id/name 同形。
     // 服务缺席 / 非 ok / 异常一律降级为空列表，下拉只剩「复用当前会话模型」，UX 不变。
     async function fetchModelOptions(ctx) {
       try {
