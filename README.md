@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-    <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--alpha.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.4.0-alpha.1"></a>
+    <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/DeepSeek%20Harness-0.4.0--rc.1-success.svg?labelColor=4D6BFE" alt="DeepSeek Harness: 0.4.0-rc.1"></a>
     <a href="https://www.npmjs.com/package/dsh-memory-palace"><img src="https://img.shields.io/npm/v/dsh-memory-palace.svg?label=npm&amp;labelColor=000000&amp;color=ff4b01" alt="npm"></a>
     <a href="https://awesome-dsh-plugin.com"><img src="https://awesome-dsh-plugin.com/badge.svg" alt="Awesome DSH Plugin"></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
@@ -99,7 +99,7 @@
 
 ```bash
 dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace
-# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.9.0-alpha.2
+# 锁定版本：dsh plugin --profile <profile> add github:lovezi0/dsh-memory-palace#v1.9.0
 ```
 
 方式三：通过 npm 安装（已发布到 npm registry，可走镜像加速）
@@ -141,6 +141,7 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 ## 版本历史
 
 - **1.9.0**
+    - 📦npm publish v1.9.0（确认兼容 DeepSeek Harness 0.4.0-rc.1）
     - **1.9.0-alpha.2**
         - 💪适配 DeepSeek Harness 0.4.0-alpha.1
     - **1.9.0-alpha.1**
