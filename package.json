@@ -25,6 +25,23 @@
   },
   "license": "MIT",
   "dsh": {
+    "dataDirsVersion": 3,
+    "dataDirs": [
+      {
+        "id": "memory-palace-user",
+        "root": "osHome",
+        "path": ".deepseek-harness/MEMORY.md",
+        "resolve": {
+          "fromSetting": "userMemoryPath"
+        },
+        "allowOutsideHome": true,
+        "role": "config",
+        "label": {
+          "zh": "用户级全局记忆",
+          "en": "User global MEMORY.md"
+        }
+      }
+    ],
     "bundle": {
       "patch": "./cordis.patch.yml"
     },
