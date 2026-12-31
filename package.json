@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory-palace",
-  "version": "1.9.0",
+  "version": "1.9.1-alpha.1",
   "description": "把 WorkBuddy 的文件式记忆系统移植进 DeepSeek Harness：用户级 + 工作区的人类可读 Markdown 记忆（~/.deepseek-harness/MEMORY.md 与 <cwd>/.deepseek-harness/memory/）。",
   "type": "module",
   "main": "lib/index.js",
@@ -38,7 +38,27 @@
         "@deepseek-ai/dsh-api-remotes",
         "@deepseek-ai/dsh-api-session-controller"
       ]
-    }
+    },
+    "dataDirsVersion": 2,
+    "dataDirs": [
+      {
+        "id": "memory-palace-user",
+        "root": "osHome",
+        "path": ".deepseek-harness",
+        "role": "config",
+        "include": [
+          "MEMORY.md",
+          "rules/*.md"
+        ],
+        "exclude": [
+          "*.tmp"
+        ],
+        "label": {
+          "zh": "用户级记忆与规则",
+          "en": "User Memory & Rules"
+        }
+      }
+    ]
   },
   "engines": {
     "dsh": "^0.2.1-rc.5 || ^0.3.0-rc.1 || ^0.4.0-alpha.1"

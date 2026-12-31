@@ -140,6 +140,9 @@ dsh plugin --profile <profile> remove dsh-memory-palace
 
 ## 版本历史
 
+- **1.9.1**
+    - **1.9.1-alpha.1**
+        - 💪支持[dsh-config-manager](https://github.com/xiajiajun516/dsh-config-manager) 生态用户
 - **1.9.0**
     - 📦npm publish v1.9.0（确认兼容 DeepSeek Harness 0.4.0-rc.1）
     - **1.9.0-alpha.2**
@@ -147,81 +150,14 @@ dsh plugin --profile <profile> remove dsh-memory-palace
     - **1.9.0-alpha.1**
         - 🔥新增 rules 规则系统 支持用户级+项目级
         - 💥自定义指令整体移除，存量内容自动迁移为规则
-- **1.8.8**
-    - **1.8.8-alpha.4**
-        - 🐛修复 section 带换行劈出额外章节的问题 [@amazon-yu](https://github.com/amazon-yu) [issue #12](https://github.com/lovezi0/dsh-memory-palace/issues/12) [PR #13](https://github.com/lovezi0/dsh-memory-palace/pull/13)
-    - **1.8.8-alpha.3**
-        - 🐛修复系统提示里的记忆路径硬编码的问题 [issue #11](https://github.com/lovezi0/dsh-memory-palace/issues/11)
-    - **1.8.8-alpha.2**
-        - 🐛修复全新项目首次写入记忆报 ENOENT 的问题 [issue #10](https://github.com/lovezi0/dsh-memory-palace/issues/10)
-    - **1.8.8-alpha.1**
-        - 🔥增加工作日志有界蒸馏输入+活动主题收束+普通过滤
-        - 🔥增加工作日志开关&默认预算
-- **1.8.7**
-    - 📦npm publish v1.8.7
-    - **1.8.7-alpha.1**
-        - 🐛适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
-        - 📦schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
-- **1.8.6**
-    - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) [PR #9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
-    - 🐛消除跨会话写错项目目录的潜在路径风险
-    - 💪记忆子代理请求补 purpose 标识，使辅助调用在协议层可识别
-- **1.8.5**
-    - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) [PR #7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
-- **1.8.4**
-    - 📦npm publish v1.8.4
-    - **1.8.4-alpha.2**
-        - 🐛用户自定义指令前缀多行指令粘连修复
-        - 💥移除插件用户记忆过时工具
-    - **1.8.4-alpha.1**
-        - 💥用户自定义指令落盘位置迁移
-        - 💪memory_reorganize 指令支持中文
-        - 🐛memory_reorganize 指令无效问题修复
-- **1.8.3**
-    - **1.8.3-alpha.2**
-        - 💪超预算回显附重整门禁指引，避免 agent 多轮精简替换凑数
-    - **1.8.3-alpha.1**
-        - 💪调整内置system prompt
-- **1.8.2**
-    - 💪内置prompt剪枝优化
-- **1.8.1**
-    - 📦更改插件兼容性定义为 engines.dsh
-    - 📦npm publish v1.8.1
-    - **1.8.1-alpha.4**
-        - 💪跟随官方移除 webRuntime 更改为 webStartup
-        - 💪适配deepseek harness 0.2.1-alpha.1
-    - **1.8.1-alpha.3**
-        - 💥移除「蒸馏项目记忆」手动功能
-        - 💥移除 session header 记忆按钮
-        - 🔥增加会话命令 memory_reorganize *全量重整项目记忆*
-        - 💪优化 memory_write 工具 prompt
-        - 🐛修复 memory_reorganize 工具读取历史工作日志的问题
-    - **1.8.1-alpha.1**
-        - 💥移除「蒸馏会话」手动功能
-        - 💥配置项 summaryMaxTokens / feedbackEnabled 删除，旧值静默失效
-        - 💪优化 session header 记忆按钮样式
-- **1.8.0**
-    - 📦dsh peer [0.1.7 ... 0.2.0]
-    - 📦npm publish
-    - **1.8.0-alpha.4**
-        - 💥移除 stderr log 输出
-        - 💪新增不同 profiles 场景下 log文件 *详情见 [DEVELOPMENT.md](./DEVELOPMENT.md#日志落盘)*
-    - **1.8.0-alpha.2**
-        - 🐛修复多会话并发导致写侧串台 @sunligh91
-        - 🐛删除会话分桶后遗留的三个全局状态死字段
-        - 🐛修复plan 模式禁写记忆串台导致其他会话也禁写记忆
-    - **1.8.0-alpha.1**
-        - 💥移除插件模式与智能模式，记忆写入统一为混合模式
-        - 💥配置项 memoryMode / autoCaptureErrors / dailyLogRetentionDays 删除（旧值静默失效）
-        - 💥移除记忆写入总开关
-        - 🐛memory文件格式错误时读取漂移的问题
-        - 💪适配deepseek harness 0.1.7-rc.2
-        - 💪适配deepseek harness desktop
+
+- **v1.8.0** — 记忆写入收敛为唯一混合模式（移除插件模式、智能模式、写入总开关及废弃配置项），修复写侧与 plan 模式的多会话串台，日志由 stderr 改为按 profile 和会话分目录落盘，支持 desktop profile；历史见 [CHANGELOG.md](./CHANGELOG.md)
 - **v1.7.2-legacy** — dsh-memory-palace 从 v1.0.0 的基础记忆读写（防闲聊闸门、公民指令、删除工具）起步，逐步演进到 v1.7.2 的「混合模式 + 独立通道注入 + 自定义指令 + 记忆子 agent 蒸馏」，全程主线是不断增强记忆生成/注入方式，同时持续修复模式互串、工具串台、缓存堆积等稳定性缺陷。历史，见 [CHANGELOG.md](./CHANGELOG.md)
 - **outdated（0.x）** — 双层 Markdown 记忆读写 / 设置页集成等 0.x 历史，见 [CHANGELOG.md](./CHANGELOG.md)
 
 ## 已知问题
 
+- 自 v1.9.1 起支持 [dsh-config-manager](https://github.com/xiajiajun516/dsh-config-manager) 备份与迁移，**自定义 `userMemoryPath` 暂不自动跟随**——当前声明采用 `dsh.dataDirs` 协议 v2 静态路径，仅覆盖默认用户级目录（`~/.deepseek-harness/` 下的 `MEMORY.md` 与 `rules/*.md`；工作区级记忆随项目目录走，不在全局备份范围内）。若修改了 `userMemoryPath`，迁移时需手动备份对应路径。动态跟随依赖上游协议 v4 的文件路径派生父目录能力（见 [dsh-data-dirs#19](https://github.com/xiajiajun516/dsh-data-dirs/issues/19)），待协议定稿且消费端适配后再升级支持。
 - 自v1.8.6起，**Anthropic message threads 槽位与主对话共享**——记忆子代理复用主会话的 `sessionId`（用于网关路由与服务端提示缓存分桶），因此当模型路由到 Anthropic 官方端点并启用 message threads 时，子代理请求会占用主会话的 thread 槽位。前缀不匹配时 SDK 自动降级为新建 thread，**不会串内容、不影响输出正确性**，最坏情况是多一次 thread 创建开销。当前无修复计划。
 
 ## 参考与致谢

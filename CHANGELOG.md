@@ -3,6 +3,78 @@
 > 归档约定：**1.x 为当前推进中的版本**，逐版本记录在 README「版本历史」节点，不写入本文件；
 > 升级到 **2.x** 时，将 README 中 1.x 的全部内容提炼后迁移至此归档，并在 README 版本历史中总结为「1.x —— 提炼内容」。
 
+## 1.8.0
+- **1.8.8**
+    - **1.8.8-alpha.4**
+        - 🐛修复 section 带换行劈出额外章节的问题 [@amazon-yu](https://github.com/amazon-yu) [issue #12](https://github.com/lovezi0/dsh-memory-palace/issues/12) [PR #13](https://github.com/lovezi0/dsh-memory-palace/pull/13)
+    - **1.8.8-alpha.3**
+        - 🐛修复系统提示里的记忆路径硬编码的问题 [issue #11](https://github.com/lovezi0/dsh-memory-palace/issues/11)
+    - **1.8.8-alpha.2**
+        - 🐛修复全新项目首次写入记忆报 ENOENT 的问题 [issue #10](https://github.com/lovezi0/dsh-memory-palace/issues/10)
+    - **1.8.8-alpha.1**
+        - 🔥增加工作日志有界蒸馏输入+活动主题收束+普通过滤
+        - 🔥增加工作日志开关&默认预算
+- **1.8.7**
+    - 📦npm publish v1.8.7
+    - **1.8.7-alpha.1**
+        - 🐛适配 DeepSeek Harness 0.2.3-alpha.4：模型目录改由 remote.models.catalog() 提供，保留旧版回退
+        - 📦schemastery peer 放宽至 3.20 线，开发依赖对齐 alpha.4
+- **1.8.6**
+    - 🐛修复子代理缺少会话sessionId在特定渠道导致工作日志静默不生成的问题 [@Charlie-yangjiaqi](https://github.com/Charlie-yangjiaqi) [PR #9](https://github.com/lovezi0/dsh-memory-palace/pull/9)
+    - 🐛消除跨会话写错项目目录的潜在路径风险
+    - 💪记忆子代理请求补 purpose 标识，使辅助调用在协议层可识别
+- **1.8.5**
+    - 🐛修复深色主题下插件设置保存按钮不可见的问题 [@dw1161](https://github.com/dw1161) [PR #7](https://github.com/lovezi0/dsh-memory-palace/pull/7)
+- **1.8.4**
+    - 📦npm publish v1.8.4
+    - **1.8.4-alpha.2**
+        - 🐛用户自定义指令前缀多行指令粘连修复
+        - 💥移除插件用户记忆过时工具
+    - **1.8.4-alpha.1**
+        - 💥用户自定义指令落盘位置迁移
+        - 💪memory_reorganize 指令支持中文
+        - 🐛memory_reorganize 指令无效问题修复
+- **1.8.3**
+    - **1.8.3-alpha.2**
+        - 💪超预算回显附重整门禁指引，避免 agent 多轮精简替换凑数
+    - **1.8.3-alpha.1**
+        - 💪调整内置system prompt
+- **1.8.2**
+    - 💪内置prompt剪枝优化
+- **1.8.1**
+    - 📦更改插件兼容性定义为 engines.dsh
+    - 📦npm publish v1.8.1
+    - **1.8.1-alpha.4**
+        - 💪跟随官方移除 webRuntime 更改为 webStartup
+        - 💪适配deepseek harness 0.2.1-alpha.1
+    - **1.8.1-alpha.3**
+        - 💥移除「蒸馏项目记忆」手动功能
+        - 💥移除 session header 记忆按钮
+        - 🔥增加会话命令 memory_reorganize *全量重整项目记忆*
+        - 💪优化 memory_write 工具 prompt
+        - 🐛修复 memory_reorganize 工具读取历史工作日志的问题
+    - **1.8.1-alpha.1**
+        - 💥移除「蒸馏会话」手动功能
+        - 💥配置项 summaryMaxTokens / feedbackEnabled 删除，旧值静默失效
+        - 💪优化 session header 记忆按钮样式
+- **1.8.0**
+    - 📦dsh peer [0.1.7 ... 0.2.0]
+    - 📦npm publish
+    - **1.8.0-alpha.4**
+        - 💥移除 stderr log 输出
+        - 💪新增不同 profiles 场景下 log文件 *详情见 [DEVELOPMENT.md](./DEVELOPMENT.md#日志落盘)*
+    - **1.8.0-alpha.2**
+        - 🐛修复多会话并发导致写侧串台 @sunligh91
+        - 🐛删除会话分桶后遗留的三个全局状态死字段
+        - 🐛修复plan 模式禁写记忆串台导致其他会话也禁写记忆
+    - **1.8.0-alpha.1**
+        - 💥移除插件模式与智能模式，记忆写入统一为混合模式
+        - 💥配置项 memoryMode / autoCaptureErrors / dailyLogRetentionDays 删除（旧值静默失效）
+        - 💥移除记忆写入总开关
+        - 🐛memory文件格式错误时读取漂移的问题
+        - 💪适配deepseek harness 0.1.7-rc.2
+        - 💪适配deepseek harness desktop
+
 ## v1.7.2-legacy
 - **1.7.2**
     - 修正注释版本号笔误
